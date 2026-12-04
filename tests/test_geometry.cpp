@@ -37,3 +37,12 @@ TEST(drops_short_spans) {
     auto s = exposedTopSpans(w, 1);
     CHECK(s.empty());
 }
+
+TEST(covers_screen_only_when_whole_screen_hidden) {
+    const Rect screen{0, 0, 1470, 956};
+    CHECK(coversScreen({0, 0, 1470, 956}, screen));      // fullscreen transition / game
+    CHECK(!coversScreen({0, 33, 1470, 830}, screen));    // zoomed above the Dock
+    CHECK(!coversScreen({0, 33, 1470, 923}, screen));    // below the notch: needs the space type
+    CHECK(!coversScreen({600, 0, 1470, 956}, screen));   // sliding during a swipe
+    CHECK(coversScreen({-1920, -100, 1920, 1080}, {-1920, -100, 1920, 1080}));
+}

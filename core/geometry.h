@@ -26,6 +26,10 @@ struct WindowInfo {
     Rect bounds;
 };
 
+// True if `window` hides the whole screen, menu bar area included (a
+// fullscreen transition, a borderless game). Such a screen gets no snow.
+bool coversScreen(const Rect& window, const Rect& screen);
+
 // X-intervals of the top edge (y = bounds.y) of window `index` that are not
 // covered by any window in front of it (earlier in `frontToBack`).
 // Spans shorter than `minSpan` are dropped.

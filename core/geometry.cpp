@@ -2,6 +2,13 @@
 
 namespace snow {
 
+bool coversScreen(const Rect& window, const Rect& screen) {
+    constexpr float kSlack = 1.f;
+    return window.x <= screen.x + kSlack && window.y <= screen.y + kSlack &&
+           window.right() >= screen.right() - kSlack &&
+           window.bottom() >= screen.bottom() - kSlack;
+}
+
 std::vector<Span> exposedTopSpans(const std::vector<WindowInfo>& frontToBack,
                                   size_t index, float minSpan) {
     std::vector<Span> spans;

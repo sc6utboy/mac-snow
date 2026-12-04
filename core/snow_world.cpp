@@ -20,7 +20,7 @@ constexpr float kLandAmount = 2.f;  // height a landed flake adds
 // composited layer, so this sets the cost of an avalanche.
 constexpr float kHeightPerFlake = 6.f;
 // The Dock's corner radius grows with its thickness.
-constexpr float kDockCornerShare = 0.3f;
+constexpr float kDockCornerShare = 0.27f;
 
 float dockCornerRadius(const Rect& dock) { return kDockCornerShare * std::min(dock.w, dock.h); }
 
@@ -33,6 +33,12 @@ bool sameSpans(const std::vector<Span>& a, const std::vector<Span>& b) {
 
 bool sameRect(const Rect& a, const Rect& b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+bool centerInAny(const std::vector<Rect>& areas, const Rect& r) {
+    for (const Rect& a : areas)
+        if (a.contains(r.x + r.w / 2, r.y + r.h / 2)) return true;
+    return false;
 }
 
 bool inSpans(const std::vector<Span>& spans, float x) {
@@ -49,12 +55,14 @@ float SnowWorld::rand01() {
     return (rng_ >> 8) / float(1u << 24);
 }
 
-bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
+bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack,
+                            const SyncOptions& options) {
     bool changed = false;
     std::unordered_set<uint32_t> seen;
     for (size_t i = 0; i < frontToBack.size(); ++i) {
         const WindowInfo& w = frontToBack[i];
         if (w.id == kDockId || w.bounds.w < kMinWidth) continue;
+        if (centerInAny(options.frozen, w.bounds)) continue;
         seen.insert(w.id);
         std::vector<Span> visible = exposedTopSpans(frontToBack, i, kMinWidth);
         auto it = caps_.find(w.id);
@@ -85,7 +93,7 @@ bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
     size_t windowCount = 0;
     std::vector<uint32_t> vanished;
     for (const auto& [id, e] : caps_) {
-        if (id == kDockId) continue;
+        if (id == kDockId || centerInAny(options.frozen, e.bounds)) continue;
         ++windowCount;
         if (!seen.count(id)) vanished.push_back(id);
     }
@@ -95,10 +103,11 @@ bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
     // snow quietly instead of burying the screen in an avalanche.
     const bool massVanish = windowCount >= kMassVanishMinWindows &&
                             vanished.size() >= kMassVanishShare * windowCount;
+    const bool quiet = options.silent || massVanish;
     for (uint32_t id : vanished) {
         const Entry& e = caps_.at(id);
         markCapDirty(e.cap);
-        if (!massVanish) shatter(e);
+        if (!quiet) shatter(e);
         caps_.erase(id);
     }
     return true;

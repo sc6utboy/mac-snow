@@ -17,8 +17,14 @@ NSPoint cgToCocoaPoint(float x, float y);
 // Needs no Screen Recording permission: only bounds are read.
 std::vector<snow::WindowInfo> currentWindows();
 
-// Dock preferences; cheap but not free, so call it every few seconds.
+// Dock preferences and running apps; cheap but not free, so call it every few
+// seconds.
 snow::DockPrefs readDockPrefs();
 
-// Estimated Dock rect in CG coordinates, or nullopt if it is hidden.
-std::optional<snow::Rect> dockRect(const snow::DockPrefs& prefs);
+// Dock rect in CG coordinates, or nullopt if it is hidden. Its length is exact
+// when the app has Accessibility permission (exact = true), estimated if not.
+std::optional<snow::Rect> dockRect(const snow::DockPrefs& prefs, bool* exact = nullptr);
+
+// Accessibility permission, used only to read the Dock's position and size.
+bool accessibilityTrusted();
+void requestAccessibility();  // shows the system prompt

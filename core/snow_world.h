@@ -10,6 +10,14 @@
 
 namespace snow {
 
+struct SyncOptions {
+    // Remove vanished windows' snow without an avalanche (Space switch).
+    bool silent = false;
+    // Screens hidden by fullscreen: their windows are neither added, updated
+    // nor removed, so their snow comes back unchanged.
+    std::vector<Rect> frozen;
+};
+
 // Platform-free snow simulation. Feed it window rects, the Dock rect and
 // cursor moves; it keeps one snow cap per window top edge and a pool of
 // loose flakes. Coordinates: CG global space (top-left origin, y down).
@@ -25,7 +33,7 @@ public:
     void setWorldBottom(float y) { worldBottom_ = y; }
     // Both return true if cap geometry changed (a cap appeared, moved,
     // got covered or vanished); snow moving on a cap does not count.
-    bool syncWindows(const std::vector<WindowInfo>& frontToBack);
+    bool syncWindows(const std::vector<WindowInfo>& frontToBack, const SyncOptions& options = {});
     bool setDock(std::optional<Rect> dock);
     void onCursor(float x, float y, float dx, float dy);
 

@@ -7,6 +7,7 @@
 #include <set>
 
 #import "overlay_view.h"
+#import "spaces.h"
 #import "window_source.h"
 #include "snow_world.h"
 
@@ -18,6 +19,7 @@ constexpr NSTimeInterval kFastFor = 1.0;         // stay fast this long after a 
 // recomposite (measured ~+13 % WindowServer CPU at 60 fps vs ~+8 % at 30).
 constexpr NSTimeInterval kFrame = 1.0 / 30.0;
 constexpr NSTimeInterval kDockPrefsEvery = 3.0;
+constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space switch
 }  // namespace
 
 @implementation AppDelegate {
@@ -25,6 +27,12 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
     NSMutableArray<NSWindow*>* _overlays;
     NSMutableArray<OverlayView*>* _views;
     NSStatusItem* _statusItem;
+    NSMenuItem* _accessItem;
+
+    std::vector<uint64_t> _spaceIds;  // current Space of each screen
+    CFTimeInterval _quietUntil;
+    std::vector<snow::Rect> _hidden;  // screens covered by fullscreen
+    BOOL _dockExact;
 
     NSTimer* _pollTimer;
     BOOL _fastPolling;
@@ -44,6 +52,7 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
     CFTimeInterval _statsAt;
     int _statPolls, _statMoves, _statFrames, _statMouse;
     std::set<uint32_t> _lastIds;
+    std::optional<snow::Rect> _lastDock;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)note {
@@ -58,6 +67,7 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
     [self buildStatusItem];
     [self rebuildOverlays];
     [self refreshDockPrefs];
+    [self askForAccessibilityOnce];
 
     NSPoint m = NSEvent.mouseLocation;
     _lastMouse = NSMakePoint(m.x, primaryScreenHeight() - m.y);
@@ -98,10 +108,32 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
     NSMenu* menu = [[NSMenu alloc] init];
     NSMenuItem* fresh = [menu addItemWithTitle:@"Fresh Snow" action:@selector(freshSnow:) keyEquivalent:@""];
     fresh.target = self;
+    _accessItem = [menu addItemWithTitle:@"" action:@selector(enableExactDock:) keyEquivalent:@""];
+    _accessItem.target = self;
+    menu.autoenablesItems = NO;
+    menu.delegate = self;
+    [self menuNeedsUpdate:menu];
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem* quit = [menu addItemWithTitle:@"Quit MacSnow" action:@selector(terminate:) keyEquivalent:@"q"];
     quit.target = NSApp;
     _statusItem.menu = menu;
+}
+
+- (void)menuNeedsUpdate:(NSMenu*)menu {
+    const BOOL trusted = accessibilityTrusted();
+    _accessItem.title = trusted ? @"Exact Dock Size: On" : @"Enable Exact Dock Size…";
+    _accessItem.enabled = !trusted;
+}
+
+- (void)enableExactDock:(id)sender {
+    requestAccessibility();
+}
+
+- (void)askForAccessibilityOnce {
+    NSString* const asked = @"askedForAccessibility";
+    if (accessibilityTrusted() || [NSUserDefaults.standardUserDefaults boolForKey:asked]) return;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:asked];
+    requestAccessibility();
 }
 
 - (void)rebuildOverlays {
@@ -150,6 +182,7 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
 - (void)screensChanged:(NSNotification*)note {
     [self rebuildOverlays];
     [self refreshDockPrefs];
+    [self askForAccessibilityOnce];
     [self poll];
 }
 
@@ -168,6 +201,8 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
     const float dx = float(p.x - _lastMouse.x), dy = float(p.y - _lastMouse.y);
     _lastMouse = p;
     ++_statMouse;
+    for (const snow::Rect& r : _hidden)
+        if (r.contains(float(p.x), float(p.y))) return;  // no snow shown there
     _world->onCursor(float(p.x), float(p.y), dx, dy);
     [self afterWorldChange];
 }
@@ -209,12 +244,58 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
         windows.insert(windows.begin(),
                        snow::WindowInfo{0xFFFFFFFEu, {s.x + (s.w - 900) / 2, s.y + 200, 900, 400}});
     }
-    bool moved = _world->syncWindows(windows);
-    moved |= _world->setDock(dockRect(_dockPrefs));
+    const snow::SyncOptions options = [self syncOptionsFor:windows now:now];
+    bool moved = false;
+    // With every screen covered there is nothing to show, and windows sliding
+    // through the transition animation must not disturb the resting snow.
+    if (options.frozen.size() < NSScreen.screens.count) {
+        moved = _world->syncWindows(windows, options);
+        moved |= [self syncDock];
+    }
     if (moved) _fastUntil = now + kFastFor;  // follow a dragged window closely
     if (_debug) [self debugPoll:windows moved:moved now:now];
     [self afterWorldChange];
     [self schedulePoll:now < _fastUntil];
+}
+
+// Finds screens covered by fullscreen (hiding their overlay and freezing
+// their snow) and notices Space switches (no avalanche for those).
+- (snow::SyncOptions)syncOptionsFor:(const std::vector<snow::WindowInfo>&)windows
+                                now:(CFTimeInterval)now {
+    snow::SyncOptions options;
+    const std::vector<ScreenState> screens = screenStates();
+    std::vector<uint64_t> ids;
+    for (size_t i = 0; i < screens.size(); ++i) {
+        const ScreenState& s = screens[i];
+        ids.push_back(s.spaceId);
+        bool covered = s.fullscreenSpace;
+        for (const snow::WindowInfo& w : windows) covered |= snow::coversScreen(w.bounds, s.rect);
+        if (covered) options.frozen.push_back(s.rect);
+        if (i >= _overlays.count) continue;
+        NSWindow* overlay = _overlays[i];
+        if (covered && overlay.visible) [overlay orderOut:nil];
+        if (!covered && !overlay.visible) [overlay orderFrontRegardless];
+    }
+    if (!_spaceIds.empty() && ids != _spaceIds) _quietUntil = now + kQuietAfterSpace;
+    _spaceIds = ids;
+    options.silent = now < _quietUntil;
+    _hidden = options.frozen;
+    return options;
+}
+
+- (bool)syncDock {
+    bool exact = false;
+    const std::optional<snow::Rect> dock = dockRect(_dockPrefs, &exact);
+    _dockExact = exact;
+    // With a screen in fullscreen the Dock may be reported hidden or sit on that
+    // screen: keep its snow as it is until fullscreen ends.
+    if (!_hidden.empty()) {
+        if (!dock) return false;
+        for (const snow::Rect& r : _hidden)
+            if (r.contains(dock->x + dock->w / 2, dock->y + dock->h / 2)) return false;
+    }
+    if (_debug) _lastDock = dock;
+    return _world->setDock(dock);
 }
 
 // Pushes pending cap changes to the screen and starts animation if needed.
@@ -236,6 +317,11 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
     if (now - _statsAt < 1.0) return;
     fprintf(stderr, "polls=%d moved=%d mouse=%d frames=%d flakes=%zu caps=%zu\n", _statPolls,
             _statMoves, _statMouse, _statFrames, _world->flakes().size(), _world->capCount());
+    fprintf(stderr, "  hidden screens=%zu exact dock=%d", _hidden.size(), int(_dockExact));
+    if (_lastDock)
+        fprintf(stderr, " dock x=%.1f y=%.1f w=%.1f h=%.1f", _lastDock->x, _lastDock->y,
+                _lastDock->w, _lastDock->h);
+    fprintf(stderr, "\n");
     _statsAt = now;
     _statPolls = _statMoves = _statFrames = _statMouse = 0;
 }

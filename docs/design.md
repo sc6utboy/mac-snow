@@ -19,7 +19,8 @@ on it falls off. Must be nearly free in CPU/GPU when idle.
 
 ## Anti-goals
 - Stealing clicks or focus from real apps.
-- Requiring Accessibility or Screen Recording permissions.
+- Requiring Accessibility or Screen Recording permissions. (Accessibility is
+  optional since 2026-12-04, by the user's choice, only to read the Dock's size.)
 - Noticeable battery drain.
 
 ## Approaches considered

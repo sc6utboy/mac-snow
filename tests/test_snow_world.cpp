@@ -214,3 +214,42 @@ TEST(world_dirty_rect_includes_corner_drop) {
     CHECK(r.has_value());
     if (r) CHECK(r->bottom() >= 106);  // snow drapes ~5 pt down the corner
 }
+
+TEST(world_silent_sync_never_avalanches) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100), win(2, 600, 300)});
+    SyncOptions quiet;
+    quiet.silent = true;
+    w.syncWindows({win(1, 100, 100)}, quiet);
+    CHECK(w.capCount() == 1);
+    CHECK(w.flakes().empty());
+}
+
+TEST(world_frozen_screen_keeps_its_snow_untouched) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    w.onCursor(250, 95, 20, 0);
+    while (w.step(1.f / 60.f)) {}
+    const float total = capTotal(w);
+    SyncOptions fs;
+    fs.frozen = {Rect{0, 0, 1470, 956}};
+    // Window vanishes and a screen-sized one appears: nothing may happen.
+    w.syncWindows({win(9, 0, 0, 1470, 956)}, fs);
+    CHECK(w.capCount() == 1);
+    CHECK(w.flakes().empty());
+    CHECK_NEAR(capTotal(w), total, 1e-4);
+    // Back again: same window, same snow.
+    w.syncWindows({win(1, 100, 100)});
+    CHECK(w.capCount() == 1);
+    CHECK_NEAR(capTotal(w), total, 1e-4);
+}
+
+TEST(world_other_screen_stays_live_while_one_is_frozen) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100), win(2, 2000, 100)});
+    SyncOptions fs;
+    fs.frozen = {Rect{0, 0, 1470, 956}};
+    w.syncWindows({}, fs);  // window 2 closed on the second screen
+    CHECK(w.capCount() == 1);
+    CHECK(!w.flakes().empty());
+}
