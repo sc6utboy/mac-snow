@@ -21,11 +21,23 @@ add_test(NAME snow_tests COMMAND snow_tests)
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 13.0)
+  set(APP_ICON ${CMAKE_SOURCE_DIR}/mac/AppIcon.icns)
   add_executable(MacSnow MACOSX_BUNDLE
     mac/main.mm mac/app_delegate.mm mac/overlay_view.mm mac/window_source.mm)
   set_target_properties(MacSnow PROPERTIES
+    LINK_DEPENDS ${APP_ICON}
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/mac/Info.plist)
   target_compile_options(MacSnow PRIVATE -fobjc-arc -Wall -Wextra)
   target_link_libraries(MacSnow PRIVATE snow_core
     "-framework AppKit" "-framework CoreGraphics" "-framework QuartzCore")
+  # Add the icon, then sign the whole bundle (ad-hoc). Both happen in one step
+  # so the signature always covers the resources.
+  add_custom_command(TARGET MacSnow POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:MacSnow>/Resources
+    COMMAND ${CMAKE_COMMAND} -E copy ${APP_ICON} $<TARGET_BUNDLE_CONTENT_DIR:MacSnow>/Resources/
+    COMMAND codesign --force --sign - $<TARGET_BUNDLE_DIR:MacSnow>
+    VERBATIM)
+  # `cmake --install build` puts the app into /Applications.
+  set(MACSNOW_APP_DIR /Applications CACHE PATH "Where `cmake --install` puts MacSnow.app")
+  install(TARGETS MacSnow BUNDLE DESTINATION ${MACSNOW_APP_DIR})
 endif()

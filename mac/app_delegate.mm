@@ -48,6 +48,8 @@ constexpr NSTimeInterval kDockPrefsEvery = 3.0;
 
 - (void)applicationDidFinishLaunching:(NSNotification*)note {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    // Only the user starts MacSnow: no relaunch after a restart or re-login.
+    [NSApp disableRelaunchOnLogin];
     _world = std::make_unique<snow::SnowWorld>(3000);
     _debug = getenv("MACSNOW_DEBUG") != nullptr;
     _overlays = [NSMutableArray array];
