@@ -1,0 +1,185 @@
+#include "snow_world.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
+
+namespace {
+constexpr float kMinWidth = 20.f;
+constexpr float kMassVanishShare = 0.6f;
+constexpr size_t kMassVanishMinWindows = 3;
+// Cursor affects snow only in a band around the edge: up to 30 pt above it
+// (where the snow is) and 8 pt below it (top of the title bar).
+constexpr float kCursorAbove = 30.f;
+constexpr float kCursorBelow = 8.f;
+constexpr float kLandBelow = 6.f;   // landing tolerance below the edge
+constexpr float kLandAmount = 1.f;  // height a landed flake adds
+
+bool sameSpans(const std::vector<Span>& a, const std::vector<Span>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].x0 != b[i].x0 || a[i].x1 != b[i].x1) return false;
+    return true;
+}
+
+bool sameRect(const Rect& a, const Rect& b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+bool inSpans(const std::vector<Span>& spans, float x) {
+    for (const Span& s : spans)
+        if (x >= s.x0 && x <= s.x1) return true;
+    return false;
+}
+}  // namespace
+
+SnowWorld::SnowWorld(size_t maxFlakes) : pool_(maxFlakes) {}
+
+float SnowWorld::rand01() {
+    rng_ = rng_ * 1664525u + 1013904223u;
+    return (rng_ >> 8) / float(1u << 24);
+}
+
+void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
+    std::unordered_set<uint32_t> seen;
+    for (size_t i = 0; i < frontToBack.size(); ++i) {
+        const WindowInfo& w = frontToBack[i];
+        if (w.id == kDockId || w.bounds.w < kMinWidth) continue;
+        seen.insert(w.id);
+        std::vector<Span> visible = exposedTopSpans(frontToBack, i, kMinWidth);
+        auto it = caps_.find(w.id);
+        if (it == caps_.end()) {
+            caps_.emplace(w.id, Entry{w.bounds,
+                                      SnowCap(w.bounds.x, w.bounds.right(), w.bounds.y, w.id),
+                                      std::move(visible)});
+            dirty_ = true;
+            continue;
+        }
+        Entry& e = it->second;
+        if (!sameRect(e.bounds, w.bounds)) {
+            e.cap.refit(w.bounds.x, w.bounds.right(), w.bounds.y);
+            e.bounds = w.bounds;
+            dirty_ = true;
+        }
+        if (!sameSpans(e.visible, visible)) {
+            e.visible = std::move(visible);
+            dirty_ = true;
+        }
+    }
+
+    size_t windowCount = 0;
+    std::vector<uint32_t> vanished;
+    for (const auto& [id, e] : caps_) {
+        if (id == kDockId) continue;
+        ++windowCount;
+        if (!seen.count(id)) vanished.push_back(id);
+    }
+    if (vanished.empty()) return;
+
+    // Space switch / Mission Control: most windows leave at once. Remove the
+    // snow quietly instead of burying the screen in an avalanche.
+    const bool massVanish = windowCount >= kMassVanishMinWindows &&
+                            vanished.size() >= kMassVanishShare * windowCount;
+    for (uint32_t id : vanished) {
+        if (!massVanish) shatter(caps_.at(id));
+        caps_.erase(id);
+    }
+    dirty_ = true;
+}
+
+void SnowWorld::shatter(const Entry& e) {
+    const SnowCap& c = e.cap;
+    for (size_t i = 0; i < c.columns(); ++i) {
+        float x = c.columnX(i);
+        if (!inSpans(e.visible, x)) continue;
+        float h = c.height(i);
+        int n = static_cast<int>(h / 2.f + rand01());
+        for (int k = 0; k < n; ++k) {
+            Flake f;
+            f.x = x + (rand01() - 0.5f) * SnowCap::kColumnWidth;
+            f.y = c.edgeY() - rand01() * h;
+            f.vx = (rand01() - 0.5f) * 30.f;
+            f.vy = -rand01() * 40.f;
+            f.size = 1.f + rand01() * 1.5f;
+            if (!pool_.spawn(f)) return;
+        }
+    }
+}
+
+void SnowWorld::setDock(std::optional<Rect> dock) {
+    auto it = caps_.find(kDockId);
+    if (!dock || dock->w < kMinWidth) {
+        if (it != caps_.end()) { caps_.erase(it); dirty_ = true; }
+        return;
+    }
+    std::vector<Span> visible{{dock->x, dock->right()}};
+    if (it == caps_.end()) {
+        caps_.emplace(kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId),
+                                     std::move(visible)});
+        dirty_ = true;
+    } else if (!sameRect(it->second.bounds, *dock)) {
+        it->second.cap.refit(dock->x, dock->right(), dock->y);
+        it->second.bounds = *dock;
+        it->second.visible = std::move(visible);
+        dirty_ = true;
+    }
+}
+
+void SnowWorld::onCursor(float x, float y, float dx, float dy) {
+    const float speed = std::hypot(dx, dy);
+    if (speed < 0.5f) return;
+    const float strength = std::min(1.f, speed / 12.f);
+
+    for (auto& [id, e] : caps_) {
+        SnowCap& c = e.cap;
+        const float above = c.edgeY() - y;
+        if (above > kCursorAbove || above < -kCursorBelow) continue;
+        if (!inSpans(e.visible, x)) continue;
+
+        float removed = c.removeAround(x, kCursorRadius, 0.35f * strength);
+        if (removed <= 0.f) continue;
+        dirty_ = true;
+
+        int n = std::max(1, static_cast<int>(removed / 2.f));
+        for (int k = 0; k < n; ++k) {
+            Flake f;
+            f.x = std::clamp(x + (rand01() - 0.5f) * kCursorRadius * 1.2f, c.x0(), c.x1());
+            f.y = c.edgeY() - rand01() * 6.f;
+            f.vx = std::clamp(dx * 4.f, -400.f, 400.f) + (rand01() - 0.5f) * 40.f;
+            f.vy = std::max(-300.f, -std::fabs(dy) * 2.f - 20.f - 60.f * rand01());
+            f.size = 1.f + rand01() * 1.5f;
+            if (!pool_.spawn(f)) return;
+        }
+    }
+}
+
+bool SnowWorld::tryLand(Flake& f) {
+    for (auto& [id, e] : caps_) {
+        SnowCap& c = e.cap;
+        if (f.x < c.x0() || f.x > c.x1()) continue;
+        if (f.y > c.edgeY() + kLandBelow) continue;
+        if (f.y < c.edgeY() - c.heightAtX(f.x)) continue;
+        if (!inSpans(e.visible, f.x)) continue;
+        c.addAt(f.x, kLandAmount);
+        dirty_ = true;
+        return true;
+    }
+    return false;
+}
+
+bool SnowWorld::step(float dt) {
+    const bool hadFlakes = pool_.alive() > 0;
+    if (hadFlakes)
+        pool_.step(dt, worldBottom_, [this](Flake& f) { return tryLand(f); });
+    return hadFlakes;
+}
+
+bool SnowWorld::takeDirty() {
+    bool d = dirty_;
+    dirty_ = false;
+    return d;
+}
+
+void SnowWorld::forEachCap(const CapVisitor& fn) const {
+    for (const auto& [id, e] : caps_) fn(e.cap, e.visible);
+}

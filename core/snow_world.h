@@ -1,0 +1,54 @@
+#pragma once
+#include <functional>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+#include "geometry.h"
+#include "particles.h"
+#include "snow_cap.h"
+
+// Platform-free snow simulation. Feed it window rects, the Dock rect and
+// cursor moves; it keeps one snow cap per window top edge and a pool of
+// loose flakes. Coordinates: CG global space (top-left origin, y down).
+class SnowWorld {
+public:
+    static constexpr uint32_t kDockId = 0xFFFFFFFFu;
+    static constexpr float kCursorRadius = 40.f;
+
+    explicit SnowWorld(size_t maxFlakes = 3000);
+
+    void setWorldBottom(float y) { worldBottom_ = y; }
+    void syncWindows(const std::vector<WindowInfo>& frontToBack);
+    void setDock(std::optional<Rect> dock);
+    void onCursor(float x, float y, float dx, float dy);
+
+    // Advances flakes. Returns true while anything moved or changed.
+    bool step(float dt);
+    // True while loose flakes exist (the frame timer must run).
+    bool isActive() const { return pool_.alive() > 0; }
+    // True if caps changed since the last call (one redraw is needed).
+    bool takeDirty();
+
+    using CapVisitor = std::function<void(const SnowCap&, const std::vector<Span>& visible)>;
+    void forEachCap(const CapVisitor& fn) const;
+    size_t capCount() const { return caps_.size(); }
+    const std::vector<Flake>& flakes() const { return pool_.flakes(); }
+
+private:
+    struct Entry {
+        Rect bounds;
+        SnowCap cap;
+        std::vector<Span> visible;
+    };
+
+    void shatter(const Entry& e);
+    float rand01();
+    bool tryLand(Flake& f);
+
+    std::unordered_map<uint32_t, Entry> caps_;
+    ParticlePool pool_;
+    float worldBottom_ = 4000.f;
+    bool dirty_ = false;
+    uint32_t rng_ = 0x12345678u;
+};
