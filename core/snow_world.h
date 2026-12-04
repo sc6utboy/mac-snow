@@ -27,8 +27,12 @@ public:
     bool step(float dt);
     // True while loose flakes exist (the frame timer must run).
     bool isActive() const { return pool_.alive() > 0; }
-    // True if caps changed since the last call (one redraw is needed).
-    bool takeDirty();
+    // Area whose caps changed since the last call (needs one redraw), if any.
+    std::optional<Rect> takeDirtyRect();
+    bool takeDirty() { return takeDirtyRect().has_value(); }
+    // Drops all caps and flakes without an avalanche; the next sync rebuilds
+    // fresh caps.
+    void clear();
 
     using CapVisitor = std::function<void(const SnowCap&, const std::vector<Span>& visible)>;
     void forEachCap(const CapVisitor& fn) const;
@@ -45,10 +49,12 @@ private:
     void shatter(const Entry& e);
     float rand01();
     bool tryLand(Flake& f);
+    void markDirty(const Rect& r);
+    void markCapDirty(const SnowCap& c);
 
     std::unordered_map<uint32_t, Entry> caps_;
     ParticlePool pool_;
     float worldBottom_ = 4000.f;
-    bool dirty_ = false;
+    std::optional<Rect> dirty_;
     uint32_t rng_ = 0x12345678u;
 };

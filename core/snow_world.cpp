@@ -52,18 +52,19 @@ void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
             caps_.emplace(w.id, Entry{w.bounds,
                                       SnowCap(w.bounds.x, w.bounds.right(), w.bounds.y, w.id),
                                       std::move(visible)});
-            dirty_ = true;
+            markCapDirty(caps_.at(w.id).cap);
             continue;
         }
         Entry& e = it->second;
         if (!sameRect(e.bounds, w.bounds)) {
+            markCapDirty(e.cap);
             e.cap.refit(w.bounds.x, w.bounds.right(), w.bounds.y);
             e.bounds = w.bounds;
-            dirty_ = true;
+            markCapDirty(e.cap);
         }
         if (!sameSpans(e.visible, visible)) {
             e.visible = std::move(visible);
-            dirty_ = true;
+            markCapDirty(e.cap);
         }
     }
 
@@ -81,10 +82,11 @@ void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
     const bool massVanish = windowCount >= kMassVanishMinWindows &&
                             vanished.size() >= kMassVanishShare * windowCount;
     for (uint32_t id : vanished) {
-        if (!massVanish) shatter(caps_.at(id));
+        const Entry& e = caps_.at(id);
+        markCapDirty(e.cap);
+        if (!massVanish) shatter(e);
         caps_.erase(id);
     }
-    dirty_ = true;
 }
 
 void SnowWorld::shatter(const Entry& e) {
@@ -109,19 +111,21 @@ void SnowWorld::shatter(const Entry& e) {
 void SnowWorld::setDock(std::optional<Rect> dock) {
     auto it = caps_.find(kDockId);
     if (!dock || dock->w < kMinWidth) {
-        if (it != caps_.end()) { caps_.erase(it); dirty_ = true; }
+        if (it != caps_.end()) { markCapDirty(it->second.cap); caps_.erase(it); }
         return;
     }
     std::vector<Span> visible{{dock->x, dock->right()}};
     if (it == caps_.end()) {
-        caps_.emplace(kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId),
-                                     std::move(visible)});
-        dirty_ = true;
+        auto [nit, ok] = caps_.emplace(
+            kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId),
+                           std::move(visible)});
+        markCapDirty(nit->second.cap);
     } else if (!sameRect(it->second.bounds, *dock)) {
+        markCapDirty(it->second.cap);
         it->second.cap.refit(dock->x, dock->right(), dock->y);
         it->second.bounds = *dock;
         it->second.visible = std::move(visible);
-        dirty_ = true;
+        markCapDirty(it->second.cap);
     }
 }
 
@@ -138,7 +142,8 @@ void SnowWorld::onCursor(float x, float y, float dx, float dy) {
 
         float removed = c.removeAround(x, kCursorRadius, 0.35f * strength);
         if (removed <= 0.f) continue;
-        dirty_ = true;
+        markDirty({x - kCursorRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f,
+                   2.f * kCursorRadius, SnowCap::kMaxHeight + 4.f});
 
         int n = std::max(1, static_cast<int>(removed / 2.f));
         for (int k = 0; k < n; ++k) {
@@ -161,7 +166,8 @@ bool SnowWorld::tryLand(Flake& f) {
         if (f.y < c.edgeY() - c.heightAtX(f.x)) continue;
         if (!inSpans(e.visible, f.x)) continue;
         c.addAt(f.x, kLandAmount);
-        dirty_ = true;
+        markDirty({f.x - 4.f, c.edgeY() - SnowCap::kMaxHeight - 2.f, 8.f,
+                   SnowCap::kMaxHeight + 4.f});
         return true;
     }
     return false;
@@ -174,10 +180,30 @@ bool SnowWorld::step(float dt) {
     return hadFlakes;
 }
 
-bool SnowWorld::takeDirty() {
-    bool d = dirty_;
-    dirty_ = false;
-    return d;
+std::optional<Rect> SnowWorld::takeDirtyRect() {
+    std::optional<Rect> r = dirty_;
+    dirty_.reset();
+    return r;
+}
+
+void SnowWorld::markDirty(const Rect& r) {
+    if (!dirty_) { dirty_ = r; return; }
+    const float x0 = std::min(dirty_->x, r.x), y0 = std::min(dirty_->y, r.y);
+    const float x1 = std::max(dirty_->right(), r.right());
+    const float y1 = std::max(dirty_->bottom(), r.bottom());
+    dirty_ = Rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+void SnowWorld::markCapDirty(const SnowCap& c) {
+    markDirty({c.x0() - 2.f, c.edgeY() - SnowCap::kMaxHeight - 4.f, c.x1() - c.x0() + 4.f,
+               SnowCap::kMaxHeight + 8.f});
+}
+
+void SnowWorld::clear() {
+    for (const auto& [id, e] : caps_) markCapDirty(e.cap);
+    for (const Flake& f : pool_.flakes()) markDirty({f.x - 4.f, f.y - 4.f, 8.f, 8.f});
+    caps_.clear();
+    pool_.clear();
 }
 
 void SnowWorld::forEachCap(const CapVisitor& fn) const {

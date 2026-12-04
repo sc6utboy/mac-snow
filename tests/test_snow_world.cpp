@@ -121,3 +121,28 @@ TEST(world_dock_not_counted_as_window) {
     CHECK(w.capCount() == 1);
     CHECK(!w.flakes().empty());
 }
+
+TEST(world_dirty_rect_covers_old_and_new_position) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    w.takeDirtyRect();
+    w.syncWindows({win(1, 500, 300)});
+    auto r = w.takeDirtyRect();
+    CHECK(r.has_value());
+    if (!r) return;
+    CHECK(r->x <= 100 && r->right() >= 800);
+    CHECK(r->y <= 100 - SnowCap::kMaxHeight && r->bottom() >= 300);
+    CHECK(!w.takeDirtyRect().has_value());
+}
+
+TEST(world_clear_drops_everything_silently) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100), win(2, 600, 300)});
+    w.onCursor(250, 95, 10, 0);
+    w.clear();
+    CHECK(w.capCount() == 0);
+    CHECK(w.flakes().empty());
+    w.syncWindows({win(1, 100, 100)});
+    CHECK(w.capCount() == 1);
+    CHECK(w.flakes().empty());
+}
