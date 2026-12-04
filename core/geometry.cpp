@@ -1,5 +1,7 @@
 #include "geometry.h"
 
+namespace snow {
+
 std::vector<Span> exposedTopSpans(const std::vector<WindowInfo>& frontToBack,
                                   size_t index, float minSpan) {
     std::vector<Span> spans;
@@ -26,3 +28,5 @@ std::vector<Span> exposedTopSpans(const std::vector<WindowInfo>& frontToBack,
         if (s.x1 - s.x0 >= minSpan) out.push_back(s);
     return out;
 }
+
+}  // namespace snow

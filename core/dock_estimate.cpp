@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+namespace snow {
+
 namespace {
 constexpr float kHiddenBelow = 10.f;  // an auto-hidden Dock reserves ~4 pt
 constexpr float kGap = 4.f;           // space between screen edge and Dock
@@ -33,3 +35,5 @@ std::optional<Rect> estimateDockRect(const Rect& screen, DockSide side, float re
     }
     return std::nullopt;
 }
+
+}  // namespace snow

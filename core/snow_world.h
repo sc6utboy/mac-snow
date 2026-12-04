@@ -8,6 +8,8 @@
 #include "particles.h"
 #include "snow_cap.h"
 
+namespace snow {
+
 // Platform-free snow simulation. Feed it window rects, the Dock rect and
 // cursor moves; it keeps one snow cap per window top edge and a pool of
 // loose flakes. Coordinates: CG global space (top-left origin, y down).
@@ -19,8 +21,10 @@ public:
     explicit SnowWorld(size_t maxFlakes = 3000);
 
     void setWorldBottom(float y) { worldBottom_ = y; }
-    void syncWindows(const std::vector<WindowInfo>& frontToBack);
-    void setDock(std::optional<Rect> dock);
+    // Both return true if cap geometry changed (a cap appeared, moved,
+    // got covered or vanished); snow moving on a cap does not count.
+    bool syncWindows(const std::vector<WindowInfo>& frontToBack);
+    bool setDock(std::optional<Rect> dock);
     void onCursor(float x, float y, float dx, float dy);
 
     // Advances flakes. Returns true while anything moved or changed.
@@ -34,7 +38,7 @@ public:
     // fresh caps.
     void clear();
 
-    using CapVisitor = std::function<void(const SnowCap&, const std::vector<Span>& visible)>;
+    using CapVisitor = std::function<void(uint32_t id, const SnowCap&, const std::vector<Span>& visible)>;
     void forEachCap(const CapVisitor& fn) const;
     size_t capCount() const { return caps_.size(); }
     const std::vector<Flake>& flakes() const { return pool_.flakes(); }
@@ -58,3 +62,5 @@ private:
     std::optional<Rect> dirty_;
     uint32_t rng_ = 0x12345678u;
 };
+
+}  // namespace snow

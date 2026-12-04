@@ -4,6 +4,9 @@
 #include <functional>
 #include <vector>
 
+namespace snow {}
+using namespace snow;
+
 struct TestCase { const char* name; std::function<void()> fn; };
 std::vector<TestCase>& testRegistry();
 extern int g_failures;

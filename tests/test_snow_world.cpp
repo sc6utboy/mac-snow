@@ -7,13 +7,13 @@ static WindowInfo win(uint32_t id, float x, float y, float w = 300, float h = 20
 
 static float capX0(const SnowWorld& w) {
     float x = 0;
-    w.forEachCap([&](const SnowCap& c, const std::vector<Span>&) { x = c.x0(); });
+    w.forEachCap([&](uint32_t, const SnowCap& c, const std::vector<Span>&) { x = c.x0(); });
     return x;
 }
 
 static float capTotal(const SnowWorld& w) {
     float t = 0;
-    w.forEachCap([&](const SnowCap& c, const std::vector<Span>&) { t += c.totalHeight(); });
+    w.forEachCap([&](uint32_t, const SnowCap& c, const std::vector<Span>&) { t += c.totalHeight(); });
     return t;
 }
 
@@ -64,7 +64,7 @@ TEST(world_covered_part_is_not_visible) {
     SnowWorld w;
     w.syncWindows({win(1, 200, 50, 50, 100), win(2, 100, 100)});
     size_t spans = 0;
-    w.forEachCap([&](const SnowCap& c, const std::vector<Span>& vis) {
+    w.forEachCap([&](uint32_t, const SnowCap& c, const std::vector<Span>& vis) {
         if (c.x0() == 100) spans = vis.size();
     });
     CHECK(spans == 2);
@@ -145,4 +145,52 @@ TEST(world_clear_drops_everything_silently) {
     w.syncWindows({win(1, 100, 100)});
     CHECK(w.capCount() == 1);
     CHECK(w.flakes().empty());
+}
+
+TEST(world_sync_reports_geometry_changes_only) {
+    SnowWorld w;
+    CHECK(w.syncWindows({win(1, 100, 100)}));
+    CHECK(!w.syncWindows({win(1, 100, 100)}));
+    CHECK(w.syncWindows({win(1, 120, 100)}));
+    w.onCursor(250, 95, 10, 0);  // knocking snow is not a geometry change
+    CHECK(!w.syncWindows({win(1, 120, 100)}));
+    CHECK(w.syncWindows({}));
+}
+
+TEST(world_set_dock_reports_changes) {
+    SnowWorld w;
+    CHECK(w.setDock(Rect{400, 1000, 800, 70}));
+    CHECK(!w.setDock(Rect{400, 1000, 800, 70}));
+    CHECK(w.setDock(std::nullopt));
+    CHECK(!w.setDock(std::nullopt));
+}
+
+TEST(world_visitor_gets_ids) {
+    SnowWorld w;
+    w.syncWindows({win(7, 100, 100)});
+    w.setDock(Rect{400, 1000, 800, 70});
+    bool sawWindow = false, sawDock = false;
+    w.forEachCap([&](uint32_t id, const SnowCap&, const std::vector<Span>&) {
+        sawWindow |= id == 7;
+        sawDock |= id == SnowWorld::kDockId;
+    });
+    CHECK(sawWindow && sawDock);
+}
+
+TEST(world_vanish_flake_count_is_modest) {
+    // A 300-pt window should turn into a light flurry, not a blizzard:
+    // every flake is a composited layer, so the count drives the cost.
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100), win(2, 600, 300)});
+    w.syncWindows({win(1, 100, 100)});
+    CHECK(w.flakes().size() >= 30);
+    CHECK(w.flakes().size() <= 250);
+}
+
+TEST(world_cursor_knock_flake_count_is_modest) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    w.onCursor(250, 95, 40, 0);
+    CHECK(!w.flakes().empty());
+    CHECK(w.flakes().size() <= 25);
 }

@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+namespace snow {
+
 namespace {
 constexpr float kGravity = 400.f;   // pt/s^2
 constexpr float kDrag = 2.f;        // 1/s, horizontal damping
@@ -39,3 +41,5 @@ void ParticlePool::step(float dt, float worldBottom,
         }
     }
 }
+
+}  // namespace snow

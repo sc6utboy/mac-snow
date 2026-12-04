@@ -4,6 +4,8 @@
 #include <cmath>
 #include <unordered_set>
 
+namespace snow {
+
 namespace {
 constexpr float kMinWidth = 20.f;
 constexpr float kMassVanishShare = 0.6f;
@@ -13,7 +15,10 @@ constexpr size_t kMassVanishMinWindows = 3;
 constexpr float kCursorAbove = 30.f;
 constexpr float kCursorBelow = 8.f;
 constexpr float kLandBelow = 6.f;   // landing tolerance below the edge
-constexpr float kLandAmount = 1.f;  // height a landed flake adds
+constexpr float kLandAmount = 2.f;  // height a landed flake adds
+// One loose flake stands for this much cap height. Every flake is a
+// composited layer, so this sets the cost of an avalanche.
+constexpr float kHeightPerFlake = 6.f;
 
 bool sameSpans(const std::vector<Span>& a, const std::vector<Span>& b) {
     if (a.size() != b.size()) return false;
@@ -40,7 +45,8 @@ float SnowWorld::rand01() {
     return (rng_ >> 8) / float(1u << 24);
 }
 
-void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
+bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
+    bool changed = false;
     std::unordered_set<uint32_t> seen;
     for (size_t i = 0; i < frontToBack.size(); ++i) {
         const WindowInfo& w = frontToBack[i];
@@ -53,6 +59,7 @@ void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
                                       SnowCap(w.bounds.x, w.bounds.right(), w.bounds.y, w.id),
                                       std::move(visible)});
             markCapDirty(caps_.at(w.id).cap);
+            changed = true;
             continue;
         }
         Entry& e = it->second;
@@ -61,10 +68,12 @@ void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
             e.cap.refit(w.bounds.x, w.bounds.right(), w.bounds.y);
             e.bounds = w.bounds;
             markCapDirty(e.cap);
+            changed = true;
         }
         if (!sameSpans(e.visible, visible)) {
             e.visible = std::move(visible);
             markCapDirty(e.cap);
+            changed = true;
         }
     }
 
@@ -75,7 +84,7 @@ void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
         ++windowCount;
         if (!seen.count(id)) vanished.push_back(id);
     }
-    if (vanished.empty()) return;
+    if (vanished.empty()) return changed;
 
     // Space switch / Mission Control: most windows leave at once. Remove the
     // snow quietly instead of burying the screen in an avalanche.
@@ -87,6 +96,7 @@ void SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
         if (!massVanish) shatter(e);
         caps_.erase(id);
     }
+    return true;
 }
 
 void SnowWorld::shatter(const Entry& e) {
@@ -95,24 +105,26 @@ void SnowWorld::shatter(const Entry& e) {
         float x = c.columnX(i);
         if (!inSpans(e.visible, x)) continue;
         float h = c.height(i);
-        int n = static_cast<int>(h / 2.f + rand01());
+        int n = static_cast<int>(h / kHeightPerFlake + rand01());
         for (int k = 0; k < n; ++k) {
             Flake f;
             f.x = x + (rand01() - 0.5f) * SnowCap::kColumnWidth;
             f.y = c.edgeY() - rand01() * h;
             f.vx = (rand01() - 0.5f) * 30.f;
             f.vy = -rand01() * 40.f;
-            f.size = 1.f + rand01() * 1.5f;
+            f.size = 1.5f + rand01() * 1.5f;
             if (!pool_.spawn(f)) return;
         }
     }
 }
 
-void SnowWorld::setDock(std::optional<Rect> dock) {
+bool SnowWorld::setDock(std::optional<Rect> dock) {
     auto it = caps_.find(kDockId);
     if (!dock || dock->w < kMinWidth) {
-        if (it != caps_.end()) { markCapDirty(it->second.cap); caps_.erase(it); }
-        return;
+        if (it == caps_.end()) return false;
+        markCapDirty(it->second.cap);
+        caps_.erase(it);
+        return true;
     }
     std::vector<Span> visible{{dock->x, dock->right()}};
     if (it == caps_.end()) {
@@ -120,13 +132,17 @@ void SnowWorld::setDock(std::optional<Rect> dock) {
             kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId),
                            std::move(visible)});
         markCapDirty(nit->second.cap);
-    } else if (!sameRect(it->second.bounds, *dock)) {
+        return true;
+    }
+    if (!sameRect(it->second.bounds, *dock)) {
         markCapDirty(it->second.cap);
         it->second.cap.refit(dock->x, dock->right(), dock->y);
         it->second.bounds = *dock;
         it->second.visible = std::move(visible);
         markCapDirty(it->second.cap);
+        return true;
     }
+    return false;
 }
 
 void SnowWorld::onCursor(float x, float y, float dx, float dy) {
@@ -145,14 +161,14 @@ void SnowWorld::onCursor(float x, float y, float dx, float dy) {
         markDirty({x - kCursorRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f,
                    2.f * kCursorRadius, SnowCap::kMaxHeight + 4.f});
 
-        int n = std::max(1, static_cast<int>(removed / 2.f));
+        int n = std::max(1, static_cast<int>(removed / kHeightPerFlake));
         for (int k = 0; k < n; ++k) {
             Flake f;
             f.x = std::clamp(x + (rand01() - 0.5f) * kCursorRadius * 1.2f, c.x0(), c.x1());
             f.y = c.edgeY() - rand01() * 6.f;
             f.vx = std::clamp(dx * 4.f, -400.f, 400.f) + (rand01() - 0.5f) * 40.f;
             f.vy = std::max(-300.f, -std::fabs(dy) * 2.f - 20.f - 60.f * rand01());
-            f.size = 1.f + rand01() * 1.5f;
+            f.size = 1.5f + rand01() * 1.5f;
             if (!pool_.spawn(f)) return;
         }
     }
@@ -207,5 +223,7 @@ void SnowWorld::clear() {
 }
 
 void SnowWorld::forEachCap(const CapVisitor& fn) const {
-    for (const auto& [id, e] : caps_) fn(e.cap, e.visible);
+    for (const auto& [id, e] : caps_) fn(id, e.cap, e.visible);
 }
+
+}  // namespace snow

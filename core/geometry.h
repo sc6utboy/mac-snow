@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <vector>
 
+namespace snow {
+
 // All coordinates: CoreGraphics global space, origin top-left of the main
 // display, y grows downward, units are points.
 
@@ -29,3 +31,5 @@ struct WindowInfo {
 // Spans shorter than `minSpan` are dropped.
 std::vector<Span> exposedTopSpans(const std::vector<WindowInfo>& frontToBack,
                                   size_t index, float minSpan = 20.f);
+
+}  // namespace snow

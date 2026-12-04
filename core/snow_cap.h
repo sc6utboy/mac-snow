@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <vector>
 
+namespace snow {
+
 // A snow cap resting on a horizontal edge: a height field, one column every
 // kColumnWidth points, heights grow upward (toward smaller y).
 class SnowCap {
@@ -30,3 +32,5 @@ private:
     float x0_, x1_, edgeY_;
     std::vector<float> h_;
 };
+
+}  // namespace snow

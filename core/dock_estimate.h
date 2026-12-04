@@ -3,6 +3,8 @@
 
 #include "geometry.h"
 
+namespace snow {
+
 // The Dock's real width is not exposed without Accessibility permission.
 // It is estimated from its preferences (com.apple.dock) and the strip of the
 // screen it reserves (NSScreen frame minus visibleFrame).
@@ -21,3 +23,5 @@ enum class DockSide { Bottom, Left, Right };
 // Returns nullopt when the Dock is hidden (reserved < 10 pt).
 std::optional<Rect> estimateDockRect(const Rect& screen, DockSide side, float reserved,
                                      const DockPrefs& prefs);
+
+}  // namespace snow

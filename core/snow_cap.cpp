@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+namespace snow {
+
 namespace {
 
 float hash01(uint32_t seed, int32_t k) {
@@ -90,3 +92,5 @@ float SnowCap::totalHeight() const {
     for (float h : h_) s += h;
     return s;
 }
+
+}  // namespace snow

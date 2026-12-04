@@ -3,6 +3,8 @@
 #include <functional>
 #include <vector>
 
+namespace snow {
+
 struct Flake {
     float x = 0, y = 0, vx = 0, vy = 0, size = 1.5f;
 };
@@ -26,3 +28,5 @@ private:
     std::vector<Flake> flakes_;
     float time_ = 0.f;
 };
+
+}  // namespace snow
