@@ -43,3 +43,43 @@ TEST(cap_add_clamps) {
     c.addAt(100, 50);
     CHECK(c.heightAtX(100) <= 10.f);
 }
+
+TEST(cap_corner_base_follows_rounded_edge) {
+    SnowCap c(0, 200, 100, 4, 16);
+    CHECK_NEAR(c.baseYAt(100), 100, 1e-4);
+    CHECK_NEAR(c.baseYAt(16), 100, 1e-4);
+    CHECK_NEAR(c.baseYAt(8), 102.144, 1e-2);   // 16 - sqrt(16^2 - 8^2)
+    CHECK_NEAR(c.baseYAt(192), 102.144, 1e-2);
+    CHECK_NEAR(c.baseYAt(0), 116, 1e-3);
+}
+
+TEST(cap_corner_keeps_snow_off_the_steep_part) {
+    SnowCap c(0, 200, 100, 4, 16);
+    CHECK(c.snowInset() > 3.f && c.snowInset() < 8.f);
+    for (size_t i = 0; i < c.columns(); ++i) {
+        float x = c.columnX(i);
+        if (x <= c.snowInset() || x >= 200 - c.snowInset()) CHECK(c.height(i) == 0.f);
+        if (x >= 24 && x <= 176) CHECK(c.height(i) >= 4.f);
+    }
+}
+
+TEST(cap_corner_landing_cannot_pile_up_past_the_curve) {
+    SnowCap c(0, 200, 100, 4, 16);
+    for (int i = 0; i < 20; ++i) { c.addAt(2, 5); c.addAt(198, 5); }
+    CHECK(c.heightAtX(2) == 0.f);
+    CHECK(c.heightAtX(198) == 0.f);
+}
+
+TEST(cap_corner_refit_keeps_ends_clear) {
+    SnowCap c(0, 400, 100, 4, 16);
+    c.refit(0, 100, 100);  // narrowing compresses the old taper
+    for (size_t i = 0; i < c.columns(); ++i) {
+        float x = c.columnX(i);
+        if (x <= c.snowInset() || x >= 100 - c.snowInset()) CHECK(c.height(i) == 0.f);
+    }
+}
+
+TEST(cap_corner_radius_limited_by_width) {
+    SnowCap c(0, 20, 100, 4, 16);
+    CHECK_NEAR(c.cornerRadius(), 10, 1e-4);
+}

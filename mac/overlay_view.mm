@@ -19,7 +19,8 @@ bool intersects(const snow::Rect& a, const snow::Rect& b) {
 
 snow::Rect capArea(const snow::SnowCap& c) {
     return {c.x0() - kPadX, c.edgeY() - snow::SnowCap::kMaxHeight - kPadTop,
-            c.x1() - c.x0() + 2 * kPadX, snow::SnowCap::kMaxHeight + kPadTop + kPadBottom};
+            c.x1() - c.x0() + 2 * kPadX,
+            snow::SnowCap::kMaxHeight + c.dropDepth() + kPadTop + kPadBottom};
 }
 
 bool sameRect(const snow::Rect& a, const snow::Rect& b) {
@@ -44,13 +45,18 @@ CGImageRef renderCap(const snow::SnowCap& c, const std::vector<snow::Span>& visi
 
     CGMutablePathRef path = CGPathCreateMutable();
     for (const snow::Span& s : visible) {
-        const float a = std::max(s.x0, c.x0()), b = std::min(s.x1, c.x1());
+        // Snow only rests between the insets, and its underside follows the
+        // window outline (rounded corners included).
+        const float a = std::max(s.x0, c.x0() + c.snowInset());
+        const float b = std::min(s.x1, c.x1() - c.snowInset());
         if (b <= a) continue;
-        CGPathMoveToPoint(path, nullptr, a, c.edgeY());
-        for (float x = a; x < b; x += snow::SnowCap::kColumnWidth)
-            CGPathAddLineToPoint(path, nullptr, x, c.edgeY() - c.heightAtX(x));
-        CGPathAddLineToPoint(path, nullptr, b, c.edgeY() - c.heightAtX(b));
-        CGPathAddLineToPoint(path, nullptr, b, c.edgeY());
+        const float step = snow::SnowCap::kColumnWidth;
+        CGPathMoveToPoint(path, nullptr, a, c.baseYAt(a));
+        for (float x = a; x < b; x += step)
+            CGPathAddLineToPoint(path, nullptr, x, c.baseYAt(x) - c.heightAtX(x));
+        CGPathAddLineToPoint(path, nullptr, b, c.baseYAt(b) - c.heightAtX(b));
+        for (float x = b; x > a; x -= step)
+            CGPathAddLineToPoint(path, nullptr, x, c.baseYAt(x));
         CGPathCloseSubpath(path);
     }
     // In the flipped context a positive height offset moves the shadow down.

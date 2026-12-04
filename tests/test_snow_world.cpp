@@ -194,3 +194,23 @@ TEST(world_cursor_knock_flake_count_is_modest) {
     CHECK(!w.flakes().empty());
     CHECK(w.flakes().size() <= 25);
 }
+
+TEST(world_caps_have_rounded_corners) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    w.setDock(Rect{400, 1000, 800, 90});
+    float winR = 0, dockR = 0;
+    w.forEachCap([&](uint32_t id, const SnowCap& c, const std::vector<Span>&) {
+        (id == SnowWorld::kDockId ? dockR : winR) = c.cornerRadius();
+    });
+    CHECK_NEAR(winR, 16, 1e-4);
+    CHECK(dockR > 20 && dockR < 35);
+}
+
+TEST(world_dirty_rect_includes_corner_drop) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    auto r = w.takeDirtyRect();
+    CHECK(r.has_value());
+    if (r) CHECK(r->bottom() >= 106);  // snow drapes ~5 pt down the corner
+}

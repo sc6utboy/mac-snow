@@ -17,6 +17,8 @@ class SnowWorld {
 public:
     static constexpr uint32_t kDockId = 0xFFFFFFFFu;
     static constexpr float kCursorRadius = 40.f;
+    // Corner radius of standard macOS windows, in points.
+    static constexpr float kWindowCornerRadius = 16.f;
 
     explicit SnowWorld(size_t maxFlakes = 3000);
 

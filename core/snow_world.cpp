@@ -19,6 +19,10 @@ constexpr float kLandAmount = 2.f;  // height a landed flake adds
 // One loose flake stands for this much cap height. Every flake is a
 // composited layer, so this sets the cost of an avalanche.
 constexpr float kHeightPerFlake = 6.f;
+// The Dock's corner radius grows with its thickness.
+constexpr float kDockCornerShare = 0.3f;
+
+float dockCornerRadius(const Rect& dock) { return kDockCornerShare * std::min(dock.w, dock.h); }
 
 bool sameSpans(const std::vector<Span>& a, const std::vector<Span>& b) {
     if (a.size() != b.size()) return false;
@@ -56,7 +60,8 @@ bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack) {
         auto it = caps_.find(w.id);
         if (it == caps_.end()) {
             caps_.emplace(w.id, Entry{w.bounds,
-                                      SnowCap(w.bounds.x, w.bounds.right(), w.bounds.y, w.id),
+                                      SnowCap(w.bounds.x, w.bounds.right(), w.bounds.y, w.id,
+                                              kWindowCornerRadius),
                                       std::move(visible)});
             markCapDirty(caps_.at(w.id).cap);
             changed = true;
@@ -109,7 +114,7 @@ void SnowWorld::shatter(const Entry& e) {
         for (int k = 0; k < n; ++k) {
             Flake f;
             f.x = x + (rand01() - 0.5f) * SnowCap::kColumnWidth;
-            f.y = c.edgeY() - rand01() * h;
+            f.y = c.baseYAt(x) - rand01() * h;
             f.vx = (rand01() - 0.5f) * 30.f;
             f.vy = -rand01() * 40.f;
             f.size = 1.5f + rand01() * 1.5f;
@@ -129,7 +134,8 @@ bool SnowWorld::setDock(std::optional<Rect> dock) {
     std::vector<Span> visible{{dock->x, dock->right()}};
     if (it == caps_.end()) {
         auto [nit, ok] = caps_.emplace(
-            kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId),
+            kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId,
+                                          dockCornerRadius(*dock)),
                            std::move(visible)});
         markCapDirty(nit->second.cap);
         return true;
@@ -159,13 +165,14 @@ void SnowWorld::onCursor(float x, float y, float dx, float dy) {
         float removed = c.removeAround(x, kCursorRadius, 0.35f * strength);
         if (removed <= 0.f) continue;
         markDirty({x - kCursorRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f,
-                   2.f * kCursorRadius, SnowCap::kMaxHeight + 4.f});
+                   2.f * kCursorRadius, SnowCap::kMaxHeight + c.dropDepth() + 4.f});
 
         int n = std::max(1, static_cast<int>(removed / kHeightPerFlake));
         for (int k = 0; k < n; ++k) {
             Flake f;
-            f.x = std::clamp(x + (rand01() - 0.5f) * kCursorRadius * 1.2f, c.x0(), c.x1());
-            f.y = c.edgeY() - rand01() * 6.f;
+            f.x = std::clamp(x + (rand01() - 0.5f) * kCursorRadius * 1.2f,
+                             c.x0() + c.snowInset(), c.x1() - c.snowInset());
+            f.y = c.baseYAt(f.x) - rand01() * 6.f;
             f.vx = std::clamp(dx * 4.f, -400.f, 400.f) + (rand01() - 0.5f) * 40.f;
             f.vy = std::max(-300.f, -std::fabs(dy) * 2.f - 20.f - 60.f * rand01());
             f.size = 1.5f + rand01() * 1.5f;
@@ -177,13 +184,14 @@ void SnowWorld::onCursor(float x, float y, float dx, float dy) {
 bool SnowWorld::tryLand(Flake& f) {
     for (auto& [id, e] : caps_) {
         SnowCap& c = e.cap;
-        if (f.x < c.x0() || f.x > c.x1()) continue;
-        if (f.y > c.edgeY() + kLandBelow) continue;
-        if (f.y < c.edgeY() - c.heightAtX(f.x)) continue;
+        if (f.x < c.x0() + c.snowInset() || f.x > c.x1() - c.snowInset()) continue;
+        const float base = c.baseYAt(f.x);
+        if (f.y > base + kLandBelow) continue;
+        if (f.y < base - c.heightAtX(f.x)) continue;
         if (!inSpans(e.visible, f.x)) continue;
         c.addAt(f.x, kLandAmount);
         markDirty({f.x - 4.f, c.edgeY() - SnowCap::kMaxHeight - 2.f, 8.f,
-                   SnowCap::kMaxHeight + 4.f});
+                   SnowCap::kMaxHeight + c.dropDepth() + 4.f});
         return true;
     }
     return false;
@@ -212,7 +220,7 @@ void SnowWorld::markDirty(const Rect& r) {
 
 void SnowWorld::markCapDirty(const SnowCap& c) {
     markDirty({c.x0() - 2.f, c.edgeY() - SnowCap::kMaxHeight - 4.f, c.x1() - c.x0() + 4.f,
-               SnowCap::kMaxHeight + 8.f});
+               SnowCap::kMaxHeight + c.dropDepth() + 8.f});
 }
 
 void SnowWorld::clear() {

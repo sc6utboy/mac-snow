@@ -20,6 +20,9 @@ float smoothstep(float t) {
     return t * t * (3.f - 2.f * t);
 }
 
+constexpr float kEndTaper = 6.f;       // soft ends on a square edge
+constexpr float kCornerInset = 0.3f;   // share of the radius left bare (~45 deg slope)
+
 size_t sampleCount(float x0, float x1) {
     float width = std::max(0.f, x1 - x0);
     return static_cast<size_t>(std::max(1.f, std::round(width / SnowCap::kColumnWidth))) + 1;
@@ -27,18 +30,35 @@ size_t sampleCount(float x0, float x1) {
 
 }  // namespace
 
-SnowCap::SnowCap(float x0, float x1, float edgeY, uint32_t seed)
-    : x0_(x0), x1_(x1), edgeY_(edgeY), h_(sampleCount(x0, x1)) {
+SnowCap::SnowCap(float x0, float x1, float edgeY, uint32_t seed, float cornerRadius)
+    : x0_(x0), x1_(x1), edgeY_(edgeY), radius_(std::max(0.f, cornerRadius)),
+      h_(sampleCount(x0, x1)) {
     constexpr int kKnotEvery = 8;
-    constexpr float kTaper = 6.f;
     for (size_t i = 0; i < h_.size(); ++i) {
         int k = static_cast<int>(i) / kKnotEvery;
         float t = smoothstep((i % kKnotEvery) / float(kKnotEvery));
         float v = hash01(seed, k) * (1.f - t) + hash01(seed, k + 1) * t;
-        float x = columnX(i);
-        float edgeDist = std::min(x - x0_, x1_ - x);
-        h_[i] = (4.f + 6.f * v) * smoothstep(edgeDist / kTaper);
+        h_[i] = (4.f + 6.f * v) * taperAt(columnX(i));
     }
+}
+
+float SnowCap::cornerRadius() const {
+    return std::min(radius_, std::max(0.f, (x1_ - x0_) / 2.f));
+}
+
+float SnowCap::snowInset() const { return cornerRadius() * kCornerInset; }
+
+float SnowCap::baseYAt(float x) const {
+    const float r = cornerRadius();
+    const float d = std::clamp(std::min(x - x0_, x1_ - x), 0.f, r);
+    const float k = r - d;
+    return edgeY_ + r - std::sqrt(std::max(0.f, r * r - k * k));
+}
+
+float SnowCap::taperAt(float x) const {
+    const float d = std::min(x - x0_, x1_ - x);
+    const float inset = snowInset();
+    return smoothstep((d - inset) / (cornerRadius() - inset + kEndTaper));
 }
 
 float SnowCap::columnX(size_t i) const {
@@ -66,6 +86,9 @@ void SnowCap::refit(float x0, float x1, float edgeY) {
         h_[i] = old.size() < 2 ? old[0] : old[j] * (1.f - t) + old[j + 1] * t;
     }
     x0_ = x0; x1_ = x1; edgeY_ = edgeY;
+    if (radius_ > 0.f)
+        for (size_t i = 0; i < h_.size(); ++i)
+            h_[i] = std::min(h_[i], kMaxHeight * taperAt(columnX(i)));
 }
 
 float SnowCap::removeAround(float x, float radius, float fraction) {
@@ -84,7 +107,8 @@ void SnowCap::addAt(float x, float amount) {
     if (h_.empty() || x < x0_ || x > x1_) return;
     float f = (x - x0_) / std::max(1e-3f, x1_ - x0_) * float(h_.size() - 1);
     size_t i = std::min(static_cast<size_t>(std::lround(f)), h_.size() - 1);
-    h_[i] = std::min(kMaxHeight, h_[i] + amount);
+    const float limit = radius_ > 0.f ? kMaxHeight * taperAt(columnX(i)) : kMaxHeight;
+    h_[i] = std::min(limit, h_[i] + amount);
 }
 
 float SnowCap::totalHeight() const {
