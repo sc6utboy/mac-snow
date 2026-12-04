@@ -1,0 +1,28 @@
+#pragma once
+#include <cstddef>
+#include <functional>
+#include <vector>
+
+struct Flake {
+    float x = 0, y = 0, vx = 0, vy = 0, size = 1.5f;
+};
+
+// Fixed-capacity flake pool. Removal is swap-with-last, so order is not stable.
+class ParticlePool {
+public:
+    explicit ParticlePool(size_t capacity = 3000);
+
+    bool spawn(const Flake& f);
+    // tryLand is called for falling flakes; returning true removes the flake.
+    void step(float dt, float worldBottom, const std::function<bool(Flake&)>& tryLand);
+    void clear() { flakes_.clear(); }
+
+    size_t alive() const { return flakes_.size(); }
+    size_t capacity() const { return capacity_; }
+    const std::vector<Flake>& flakes() const { return flakes_; }
+
+private:
+    size_t capacity_;
+    std::vector<Flake> flakes_;
+    float time_ = 0.f;
+};
