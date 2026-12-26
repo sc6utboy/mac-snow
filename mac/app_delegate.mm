@@ -27,6 +27,7 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     NSMutableArray<NSWindow*>* _overlays;    // above the windows: caps and clumps
     NSMutableArray<NSWindow*>* _skyWindows;  // behind the windows: snowfall
     BOOL _snowfall;
+    BOOL _trees;
     NSMutableArray<OverlayView*>* _views;
     NSStatusItem* _statusItem;
     NSMenuItem* _accessItem;
@@ -66,8 +67,9 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     _debug = getenv("MACSNOW_DEBUG") != nullptr;
     _overlays = [NSMutableArray array];
     _skyWindows = [NSMutableArray array];
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"snowfall" : @YES}];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"snowfall" : @YES, @"trees" : @YES}];
     _snowfall = [NSUserDefaults.standardUserDefaults boolForKey:@"snowfall"];
+    _trees = [NSUserDefaults.standardUserDefaults boolForKey:@"trees"];
     _views = [NSMutableArray array];
 
     [self buildStatusItem];
@@ -117,6 +119,9 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     NSMenuItem* snowfall = [menu addItemWithTitle:@"Snowfall" action:@selector(toggleSnowfall:) keyEquivalent:@""];
     snowfall.target = self;
     snowfall.state = _snowfall ? NSControlStateValueOn : NSControlStateValueOff;
+    NSMenuItem* trees = [menu addItemWithTitle:@"Trees" action:@selector(toggleTrees:) keyEquivalent:@""];
+    trees.target = self;
+    trees.state = _trees ? NSControlStateValueOn : NSControlStateValueOff;
     _accessItem = [menu addItemWithTitle:@"" action:@selector(enableExactDock:) keyEquivalent:@""];
     _accessItem.target = self;
     menu.autoenablesItems = NO;
@@ -234,6 +239,13 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     [self poll];
 }
 
+- (void)toggleTrees:(NSMenuItem*)item {
+    _trees = !_trees;
+    item.state = _trees ? NSControlStateValueOn : NSControlStateValueOff;
+    [NSUserDefaults.standardUserDefaults setBool:_trees forKey:@"trees"];
+    [self poll];
+}
+
 - (void)freshSnow:(id)sender {
     _world->clear();
     [self poll];
@@ -301,6 +313,7 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     if (moved) _fastUntil = now + kFastFor;  // follow a dragged window closely
     if (_debug) [self debugPoll:windows moved:moved now:now];
     [self updateSnowfall];
+    for (OverlayView* v in _views) [v updateScenery:_dockRest shown:_trees];
     [self afterWorldChange];
     [self schedulePoll:now < _fastUntil];
 }

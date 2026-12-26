@@ -6,6 +6,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#import "scenery_draw.h"
 #include "snow_world.h"
 
 namespace {
@@ -191,7 +192,9 @@ CGImageRef makePicture(int which, CGFloat scale) {
     snow::Rect _screen;  // this screen in CG global coordinates
     CGFloat _scale;
     const snow::SnowWorld* _world;
-    BOOL _sky;  // the view behind the windows: snowfall only, no caps
+    BOOL _sky;  // the view behind the windows: snowfall and trees, no caps
+    std::vector<snow::SceneryGroup> _scenery;  // what is drawn now
+    NSMutableArray<CALayer*>* _sceneryLayers;
     CALayer* _capsLayer;
     CALayer* _flakesLayer;
     std::unordered_map<uint32_t, snow::Rect> _capAreas;  // id -> area drawn
@@ -217,6 +220,7 @@ CGImageRef makePicture(int which, CGFloat scale) {
         _sky = sky;
         _capLayers = [NSMutableDictionary dictionary];
         _flakeLayers = [NSMutableArray array];
+        _sceneryLayers = [NSMutableArray array];
 
         // Layer-hosting: the root layer has no contents, so no backing store.
         // Layers keep the native bottom-left origin (no geometryFlipped), so
@@ -280,6 +284,71 @@ CGImageRef makePicture(int which, CGFloat scale) {
         [_capLayers[key] removeFromSuperlayer];
         [_capLayers removeObjectForKey:key];
         _capAreas.erase(key.unsignedIntValue);
+    }
+    [CATransaction commit];
+}
+
+// A layer with one or several ready pictures. Core Animation swaps them itself:
+// the app does no work, and the screen changes only a few times a second.
+- (void)addSceneryLayer:(CGRect)frame
+                 frames:(NSArray*)frames
+                  every:(CFTimeInterval)step
+             startingAt:(CFTimeInterval)offset {
+    CALayer* l = [CALayer layer];
+    l.contentsScale = _scale;
+    l.frame = frame;
+    l.contents = frames.firstObject;
+    if (frames.count > 1) {
+        CAKeyframeAnimation* a = [CAKeyframeAnimation animationWithKeyPath:@"contents"];
+        a.values = frames;
+        a.calculationMode = kCAAnimationDiscrete;  // jumps, no blending in between
+        a.duration = step * frames.count;
+        a.repeatCount = HUGE_VALF;
+        a.timeOffset = offset;
+        a.removedOnCompletion = NO;
+        [l addAnimation:a forKey:@"frames"];
+    }
+    [_capsLayer addSublayer:l];  // under the falling snow
+    [_sceneryLayers addObject:l];
+}
+
+- (void)updateScenery:(const std::optional<snow::Rect>&)dock shown:(BOOL)shown {
+    if (!_sky) return;
+    std::vector<snow::SceneryGroup> wanted;
+    if (shown) wanted = snow::layoutScenery(_screen, dock);
+    if (wanted == _scenery) return;  // the usual case: nothing to do
+    _scenery = wanted;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CALayer* l in _sceneryLayers) [l removeFromSuperlayer];
+    [_sceneryLayers removeAllObjects];
+    // Back to front: the text hills, the drift, the trees.
+    std::vector<snow::Tree> trees;
+    for (const snow::SceneryGroup& g : _scenery) {
+        if (g.trees.empty()) continue;
+        trees.insert(trees.end(), g.trees.begin(), g.trees.end());
+        NSMutableArray* frames = [NSMutableArray array];
+        for (int i = 0; i < kShimmerFrames; ++i)
+            [frames addObject:CFBridgingRelease(renderAsciiHill(g, i, _scale))];
+        [self addSceneryLayer:[self localRect:g.area] frames:frames every:0.45 startingAt:0];
+    }
+    for (const snow::SceneryGroup& g : _scenery) {
+        if (!g.trees.empty()) continue;
+        NSArray* still = @[ CFBridgingRelease(renderDrift(g.area, trees, _scale)) ];
+        [self addSceneryLayer:[self localRect:g.area] frames:still every:0 startingAt:0];
+    }
+    for (const snow::Tree& t : trees) {
+        // The sway: straight, right, straight, left.
+        CGSize size = CGSizeZero;
+        NSMutableArray* frames = [NSMutableArray array];
+        const int leans[] = {0, 1, 0, -1};
+        for (int i = 0; i < 4; ++i)
+            [frames addObject:CFBridgingRelease(renderTree(t, leans[i], i, _scale, &size))];
+        const CGRect r = CGRectMake(std::round(t.x - _screen.x - size.width / 2),
+                                    std::round(t.foot), size.width, size.height);
+        // Each tree starts at its own moment, so they do not move as one.
+        [self addSceneryLayer:r frames:frames every:0.9 startingAt:(t.seed % 7) * 0.5];
     }
     [CATransaction commit];
 }

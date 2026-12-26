@@ -1,6 +1,8 @@
 #pragma once
 #import <AppKit/AppKit.h>
 
+#include <optional>
+
 #include "geometry.h"
 
 namespace snow { class SnowWorld; }
@@ -21,4 +23,6 @@ namespace snow { class SnowWorld; }
 - (void)updateCapsChangedIn:(snow::Rect)changed;
 // Moves flake layers to the world's flakes on this screen.
 - (void)updateFlakes;
+// The trees beside the Dock (sky view only). Redraws only when they change.
+- (void)updateScenery:(const std::optional<snow::Rect>&)dock shown:(BOOL)shown;
 @end

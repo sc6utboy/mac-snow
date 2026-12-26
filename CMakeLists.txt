@@ -23,7 +23,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 13.0)
   set(APP_ICON ${CMAKE_SOURCE_DIR}/mac/AppIcon.icns)
   add_executable(MacSnow MACOSX_BUNDLE
-    mac/main.mm mac/app_delegate.mm mac/overlay_view.mm mac/window_source.mm mac/spaces.mm)
+    mac/main.mm mac/app_delegate.mm mac/overlay_view.mm mac/scenery_draw.mm mac/window_source.mm mac/spaces.mm)
   set_target_properties(MacSnow PROPERTIES
     LINK_DEPENDS ${APP_ICON}
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/mac/Info.plist)
