@@ -253,3 +253,56 @@ TEST(world_other_screen_stays_live_while_one_is_frozen) {
     CHECK(w.capCount() == 1);
     CHECK(!w.flakes().empty());
 }
+
+TEST(world_flakes_do_not_fall_through_thin_snow) {
+    // Window 1 closes above window 2; some flakes reach the thin end of its
+    // cap. They must land there, not fly on through the window.
+    SnowWorld w;
+    w.syncWindows({win(1, 300, 100), win(2, 500, 500, 400)});
+    w.syncWindows({win(2, 500, 500, 400)});
+    bool fellThrough = false;
+    for (int i = 0; i < 600 && w.step(1.f / 20.f); ++i)
+        for (const Flake& f : w.flakes())
+            if (f.x > 506 && f.x < 894 && f.y > 530) fellThrough = true;
+    CHECK(!fellThrough);
+}
+
+TEST(world_sweeping_never_strips_the_window) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    for (int i = 0; i < 200; ++i) w.onCursor(250, 95, 20, 0);
+    float h = 0;
+    w.forEachCap([&](uint32_t, const SnowCap& c, const std::vector<Span>&) { h = c.heightAtX(250); });
+    CHECK(h >= 1.5f);
+}
+
+TEST(world_knocked_snow_falls_off_and_stays_off) {
+    SnowWorld w;
+    w.setWorldBottom(1000);
+    w.syncWindows({win(1, 100, 100)});
+    for (int i = 0; i < 5; ++i) w.onCursor(250, 95, 20, 0);
+    const float swept = capTotal(w);
+    while (w.step(1.f / 30.f)) {}
+    CHECK_NEAR(capTotal(w), swept, 1e-3);  // nothing crept back onto the window
+}
+
+TEST(world_fast_swipe_removes_as_much_as_slow) {
+    auto swipe = [](float step) {
+        SnowWorld w;
+        w.syncWindows({win(1, 100, 100, 600)});
+        const float before = capTotal(w);
+        for (float x = 200 + step; x <= 560; x += step) w.onCursor(x, 95, step, 0);
+        return before - capTotal(w);
+    };
+    const float slow = swipe(6), fast = swipe(120);
+    CHECK(slow > 0);
+    CHECK(fast > 0.75f * slow && fast < 1.25f * slow);
+}
+
+TEST(world_vertical_flick_hits_the_snow_it_crosses) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100)});
+    const float before = capTotal(w);
+    w.onCursor(250, 200, 0, 200);  // one event from above the window to below it
+    CHECK(capTotal(w) < before);
+}

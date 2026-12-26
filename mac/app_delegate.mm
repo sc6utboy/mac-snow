@@ -33,6 +33,7 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     CFTimeInterval _quietUntil;
     std::vector<snow::Rect> _hidden;  // screens covered by fullscreen
     BOOL _dockExact;
+    std::optional<snow::Rect> _dockRest;  // the Dock without magnification
 
     NSTimer* _pollTimer;
     BOOL _fastPolling;
@@ -203,6 +204,8 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     ++_statMouse;
     for (const snow::Rect& r : _hidden)
         if (r.contains(float(p.x), float(p.y))) return;  // no snow shown there
+    // The snow follows a magnified Dock at once, without waiting for the poll.
+    if (_dockRest) _world->setDock([self shownDock]);
     _world->onCursor(float(p.x), float(p.y), dx, dy);
     [self afterWorldChange];
 }
@@ -294,8 +297,16 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
         for (const snow::Rect& r : _hidden)
             if (r.contains(dock->x + dock->w / 2, dock->y + dock->h / 2)) return false;
     }
+    _dockRest = dock;
     if (_debug) _lastDock = dock;
-    return _world->setDock(dock);
+    return _world->setDock([self shownDock]);
+}
+
+// The Dock rect the snow should lie on right now. A size read through
+// Accessibility is used as it is; the estimate is widened under the cursor.
+- (std::optional<snow::Rect>)shownDock {
+    if (!_dockRest || _dockExact) return _dockRest;
+    return snow::magnifiedDock(*_dockRest, _dockPrefs, float(_lastMouse.x), float(_lastMouse.y));
 }
 
 // Pushes pending cap changes to the screen and starts animation if needed.

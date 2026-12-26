@@ -6,8 +6,8 @@ TEST(cap_initial_heights_in_range) {
     CHECK(c.columns() >= 99);
     for (size_t i = 0; i < c.columns(); ++i) {
         float x = c.columnX(i), h = c.height(i);
-        CHECK(h >= 0.f && h <= 10.f);
-        if (x >= 10 && x <= 190) CHECK(h >= 4.f);
+        CHECK(h >= 0.f && h <= SnowCap::kMaxHeight);
+        if (x >= 10 && x <= 190) CHECK(h >= 7.f);
     }
     CHECK(c.height(0) <= 1.f);
     CHECK(c.height(c.columns() - 1) <= 1.f);
@@ -41,7 +41,7 @@ TEST(cap_remove_around_lowers_only_nearby) {
 TEST(cap_add_clamps) {
     SnowCap c(0, 200, 100, 9);
     c.addAt(100, 50);
-    CHECK(c.heightAtX(100) <= 10.f);
+    CHECK(c.heightAtX(100) <= SnowCap::kMaxHeight);
 }
 
 TEST(cap_corner_base_follows_rounded_edge) {
@@ -82,4 +82,37 @@ TEST(cap_corner_refit_keeps_ends_clear) {
 TEST(cap_corner_radius_limited_by_width) {
     SnowCap c(0, 20, 100, 4, 16);
     CHECK_NEAR(c.cornerRadius(), 10, 1e-4);
+}
+
+TEST(cap_remove_keeps_a_thin_layer) {
+    SnowCap c(0, 200, 100, 5);
+    for (int i = 0; i < 100; ++i) c.removeAround(100, 20, 0.5f, 8.f);
+    CHECK_NEAR(c.heightAtX(100), 8, 0.1);
+}
+
+// Biggest height difference between neighbour columns, away from the ends.
+static float steepest(const SnowCap& c) {
+    float worst = 0;
+    for (size_t i = 20; i + 20 < c.columns(); ++i)
+        worst = std::fmax(worst, std::fabs(c.height(i + 1) - c.height(i)));
+    return worst;
+}
+
+TEST(cap_landing_makes_a_soft_heap_not_a_spike) {
+    SnowCap c(0, 200, 100, 5);
+    c.removeAround(100, 60, 0.8f);
+    const float before = c.heightAtX(100), side = c.heightAtX(106);
+    c.addAt(100, 3);
+    CHECK(c.heightAtX(100) > before);
+    CHECK(c.heightAtX(106) > side);  // neighbours get snow too
+}
+
+TEST(cap_settle_flattens_steep_snow_and_loses_none) {
+    SnowCap c(0, 200, 100, 5);
+    c.removeAround(100, 8, 1.0f);  // a narrow deep hole
+    const float total = c.totalHeight(), steep = steepest(c);
+    CHECK(steep > 2.f);
+    for (int i = 0; i < 20; ++i) c.settle(100, 60);
+    CHECK(steepest(c) < 1.5f);
+    CHECK_NEAR(c.totalHeight(), total, 0.1);
 }

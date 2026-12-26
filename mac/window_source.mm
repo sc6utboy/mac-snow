@@ -69,6 +69,10 @@ snow::DockPrefs readDockPrefs() {
     snow::DockPrefs p;
     id tile = dockValue(@"tilesize");
     if ([tile isKindOfClass:NSNumber.class]) p.tileSize = [tile floatValue];
+    id magnify = dockValue(@"magnification"), large = dockValue(@"largesize");
+    if ([magnify isKindOfClass:NSNumber.class] && [magnify boolValue] &&
+        [large isKindOfClass:NSNumber.class])
+        p.largeSize = [large floatValue];
     NSArray* pinned = bundleIds(dockValue(@"persistent-apps"));
     p.apps = int(pinned.count);
     id others = dockValue(@"persistent-others");

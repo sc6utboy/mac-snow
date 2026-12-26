@@ -11,6 +11,7 @@ namespace snow {
 // minus visibleFrame).
 struct DockPrefs {
     float tileSize = 48.f;
+    float largeSize = 0.f;  // icon size under the cursor; 0: magnification is off
     int apps = 0;      // persistent-apps
     int others = 0;    // persistent-others (folders, stacks)
     int unpinned = 0;  // recent or running apps that are not pinned
@@ -26,5 +27,9 @@ enum class DockSide { Bottom, Left, Right };
 std::optional<Rect> estimateDockRect(const Rect& screen, DockSide side, float reserved,
                                      const DockPrefs& prefs,
                                      std::optional<Span> measured = std::nullopt);
+
+// The Dock as it looks with the cursor at (px, py): with magnification on, a
+// Dock under the cursor grows along its edge. `rest` is its normal rect.
+Rect magnifiedDock(const Rect& rest, const DockPrefs& prefs, float px, float py);
 
 }  // namespace snow

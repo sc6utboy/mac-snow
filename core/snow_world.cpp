@@ -14,11 +14,23 @@ constexpr size_t kMassVanishMinWindows = 3;
 // (where the snow is) and 8 pt below it (top of the title bar).
 constexpr float kCursorAbove = 30.f;
 constexpr float kCursorBelow = 8.f;
-constexpr float kLandBelow = 6.f;   // landing tolerance below the edge
-constexpr float kLandAmount = 2.f;  // height a landed flake adds
+// Landing tolerance below the edge. It must be more than a flake falls in one
+// frame (260 pt/s * 1/20 s = 13 pt), or flakes skip over thin snow.
+constexpr float kLandBelow = 14.f;
+// Peak height of the heap a landed flake leaves. The whole heap holds about
+// as much snow as the flake took away (kHeightPerFlake), so snow comes back.
+constexpr float kLandAmount = 1.2f;
+constexpr float kSettleRadius = 40.f;  // how far around a hit snow may slide
 // One loose flake stands for this much cap height. Every flake is a
 // composited layer, so this sets the cost of an avalanche.
-constexpr float kHeightPerFlake = 6.f;
+constexpr float kHeightPerFlake = 14.f;
+// The cursor ploughs a furrow: it takes this share of the snow per move but
+// always leaves a thin layer of kSweepKeep points.
+constexpr float kSweepShare = 0.36f;  // per kSweepStep points of cursor travel
+constexpr float kSweepStep = 12.f;
+constexpr float kSweepKeep = 2.f;
+constexpr int kMaxSweepSteps = 60;    // a cursor jump across screens is cut short
+constexpr float kHeightPerClump = 18.f;  // swept snow that makes one clump
 // The Dock's corner radius grows with its thickness.
 constexpr float kDockCornerShare = 0.27f;
 
@@ -161,30 +173,45 @@ bool SnowWorld::setDock(std::optional<Rect> dock) {
 }
 
 void SnowWorld::onCursor(float x, float y, float dx, float dy) {
-    const float speed = std::hypot(dx, dy);
-    if (speed < 0.5f) return;
-    const float strength = std::min(1.f, speed / 12.f);
+    const float travel = std::hypot(dx, dy);
+    if (travel < 0.5f) return;
+    // A fast cursor jumps far between two mouse events, so walk along its path
+    // in short steps. The snow removed then depends on the distance, not on speed.
+    const int steps = std::min(kMaxSweepSteps, static_cast<int>(std::ceil(travel / kSweepStep)));
+    const float share = kSweepShare * std::min(1.f, travel / steps / kSweepStep);
 
     for (auto& [id, e] : caps_) {
         SnowCap& c = e.cap;
-        const float above = c.edgeY() - y;
-        if (above > kCursorAbove || above < -kCursorBelow) continue;
-        if (!inSpans(e.visible, x)) continue;
-
-        float removed = c.removeAround(x, kCursorRadius, 0.35f * strength);
+        float removed = 0.f, from = 0.f, to = 0.f;  // swept part of this cap
+        for (int i = 1; i <= steps; ++i) {
+            const float back = 1.f - float(i) / steps;
+            const float px = x - dx * back, py = y - dy * back;
+            const float above = c.edgeY() - py;
+            if (above > kCursorAbove || above < -kCursorBelow) continue;
+            if (!inSpans(e.visible, px)) continue;
+            const float here = c.removeAround(px, kCursorRadius, share, kSweepKeep);
+            if (here <= 0.f) continue;
+            from = removed > 0.f ? std::min(from, px) : px;
+            to = removed > 0.f ? std::max(to, px) : px;
+            removed += here;
+        }
         if (removed <= 0.f) continue;
-        markDirty({x - kCursorRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f,
-                   2.f * kCursorRadius, SnowCap::kMaxHeight + c.dropDepth() + 4.f});
+        const float middle = (from + to) / 2, half = (to - from) / 2 + kCursorRadius;
+        c.settle(middle, half + kSettleRadius);  // round off the dent's edges
+        markDirty({middle - half - kSettleRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f,
+                   2.f * (half + kSettleRadius), SnowCap::kMaxHeight + c.dropDepth() + 4.f});
 
-        int n = std::max(1, static_cast<int>(removed / kHeightPerFlake));
+        const int n = static_cast<int>(removed / kHeightPerClump + rand01());
         for (int k = 0; k < n; ++k) {
             Flake f;
-            f.x = std::clamp(x + (rand01() - 0.5f) * kCursorRadius * 1.2f,
+            f.x = std::clamp(from + rand01() * (to - from) + (rand01() - 0.5f) * kCursorRadius,
                              c.x0() + c.snowInset(), c.x1() - c.snowInset());
             f.y = c.baseYAt(f.x) - rand01() * 6.f;
-            f.vx = std::clamp(dx * 4.f, -400.f, 400.f) + (rand01() - 0.5f) * 40.f;
-            f.vy = std::max(-300.f, -std::fabs(dy) * 2.f - 20.f - 60.f * rand01());
-            f.size = 1.5f + rand01() * 1.5f;
+            // Clumps tumble off the ledge: a push sideways and a small hop.
+            f.vx = std::clamp(dx * 3.f, -250.f, 250.f) + (rand01() - 0.5f) * 60.f;
+            f.vy = -10.f - 60.f * rand01();
+            f.size = 2.f + rand01() * 3.5f;
+            f.from = id;
             if (!pool_.spawn(f)) return;
         }
     }
@@ -193,13 +220,15 @@ void SnowWorld::onCursor(float x, float y, float dx, float dy) {
 bool SnowWorld::tryLand(Flake& f) {
     for (auto& [id, e] : caps_) {
         SnowCap& c = e.cap;
+        if (id == f.from) continue;  // knocked off this cap: fall past it
         if (f.x < c.x0() + c.snowInset() || f.x > c.x1() - c.snowInset()) continue;
         const float base = c.baseYAt(f.x);
         if (f.y > base + kLandBelow) continue;
         if (f.y < base - c.heightAtX(f.x)) continue;
         if (!inSpans(e.visible, f.x)) continue;
         c.addAt(f.x, kLandAmount);
-        markDirty({f.x - 4.f, c.edgeY() - SnowCap::kMaxHeight - 2.f, 8.f,
+        c.settle(f.x, kSettleRadius);
+        markDirty({f.x - kSettleRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f, 2.f * kSettleRadius,
                    SnowCap::kMaxHeight + c.dropDepth() + 4.f});
         return true;
     }

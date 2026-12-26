@@ -11,6 +11,9 @@ constexpr float kTopInset = 1.5f;     // Dock top below the reserved strip's edg
 constexpr float kTileGap = 4.f;       // added to the tile size per tile
 constexpr float kSeparator = 0.46f;   // separator slot, share of the tile size
 constexpr float kEndPadding = 15.f;   // both ends together
+// The icon under the cursor and its neighbours grow, so the Dock gets longer by
+// about this many times the difference of one icon.
+constexpr float kMagnifySpread = 3.f;
 }  // namespace
 
 std::optional<Rect> estimateDockRect(const Rect& screen, DockSide side, float reserved,
@@ -39,6 +42,20 @@ std::optional<Rect> estimateDockRect(const Rect& screen, DockSide side, float re
         }
     }
     return std::nullopt;
+}
+
+Rect magnifiedDock(const Rect& rest, const DockPrefs& p, float px, float py) {
+    const float grow = std::max(0.f, p.largeSize - p.tileSize) * kMagnifySpread;
+    const bool horizontal = rest.w >= rest.h;
+    Rect big = rest;
+    if (horizontal) {
+        big.x -= grow / 2;
+        big.w += grow;
+    } else {
+        big.y -= grow / 2;
+        big.h += grow;
+    }
+    return big.contains(px, py) ? big : rest;
 }
 
 }  // namespace snow

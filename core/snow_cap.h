@@ -12,7 +12,7 @@ namespace snow {
 class SnowCap {
 public:
     static constexpr float kColumnWidth = 2.f;
-    static constexpr float kMaxHeight = 10.f;
+    static constexpr float kMaxHeight = 28.f;
 
     SnowCap(float x0, float x1, float edgeY, uint32_t seed, float cornerRadius = 0.f);
 
@@ -34,12 +34,18 @@ public:
     float columnX(size_t i) const;
     float heightAtX(float x) const;
 
-    float removeAround(float x, float radius, float fraction);
+    // Lowers the snow near x. A thin layer of `keep` points always stays.
+    float removeAround(float x, float radius, float fraction, float keep = 0.f);
+    // Drops a soft heap at x, `amount` points high in the middle.
     void addAt(float x, float amount);
+    // Lets steep snow near x slide down to its neighbours. No snow is lost.
+    void settle(float x, float radius);
     float totalHeight() const;
 
 private:
     float taperAt(float x) const;  // 0..1, share of snow that can rest at x
+    float limitAt(size_t i) const;  // the most snow column i can hold
+    size_t columnAt(float x) const;  // nearest column, clamped to the cap
 
     float x0_, x1_, edgeY_, radius_;
     std::vector<float> h_;

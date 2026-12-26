@@ -59,3 +59,17 @@ TEST(dock_left_sits_on_left_edge) {
     CHECK(r->w < 70);
     CHECK_NEAR(r->y + r->h / 2, 540, 0.5);
 }
+
+TEST(dock_grows_under_the_cursor_when_magnified) {
+    DockPrefs p; p.tileSize = 60; p.largeSize = 80;
+    const Rect rest{200, 900, 1000, 80};
+    const Rect big = magnifiedDock(rest, p, 700, 940);
+    CHECK_NEAR(big.w, 1060, 1e-3);
+    CHECK_NEAR(big.x + big.w / 2, 700, 1e-3);
+    CHECK_NEAR(magnifiedDock(rest, p, 700, 400).w, 1000, 1e-3);  // cursor elsewhere
+}
+
+TEST(dock_keeps_its_size_without_magnification) {
+    DockPrefs p; p.tileSize = 60;
+    CHECK_NEAR(magnifiedDock({200, 900, 1000, 80}, p, 700, 940).w, 1000, 1e-3);
+}

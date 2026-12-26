@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -7,6 +8,7 @@ namespace snow {
 
 struct Flake {
     float x = 0, y = 0, vx = 0, vy = 0, size = 1.5f;
+    uint32_t from = 0;  // cap it was knocked off; it never lands back there
 };
 
 // Fixed-capacity flake pool. Removal is swap-with-last, so order is not stable.
