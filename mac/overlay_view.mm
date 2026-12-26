@@ -191,6 +191,7 @@ CGImageRef makePicture(int which, CGFloat scale) {
     snow::Rect _screen;  // this screen in CG global coordinates
     CGFloat _scale;
     const snow::SnowWorld* _world;
+    BOOL _sky;  // the view behind the windows: snowfall only, no caps
     CALayer* _capsLayer;
     CALayer* _flakesLayer;
     std::unordered_map<uint32_t, snow::Rect> _capAreas;  // id -> area drawn
@@ -206,12 +207,14 @@ CGImageRef makePicture(int which, CGFloat scale) {
 
 - (instancetype)initWithScreenRect:(snow::Rect)screenCG
                              scale:(CGFloat)scale
-                             world:(const snow::SnowWorld*)world {
+                             world:(const snow::SnowWorld*)world
+                               sky:(BOOL)sky {
     self = [super initWithFrame:NSMakeRect(0, 0, screenCG.w, screenCG.h)];
     if (self) {
         _screen = screenCG;
         _scale = scale;
         _world = world;
+        _sky = sky;
         _capLayers = [NSMutableDictionary dictionary];
         _flakeLayers = [NSMutableArray array];
 
@@ -241,7 +244,7 @@ CGImageRef makePicture(int which, CGFloat scale) {
 - (NSView*)hitTest:(NSPoint)point { return nil; }
 
 - (void)updateCapsChangedIn:(snow::Rect)changed {
-    if (!_world) return;
+    if (!_world || _sky) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
@@ -290,6 +293,7 @@ CGImageRef makePicture(int which, CGFloat scale) {
     for (int i = 0; i < kPictures; ++i)
         if (!_pictures[i]) _pictures[i] = makePicture(i, _scale);
     for (const snow::Flake& f : _world->flakes()) {
+        if (f.sky != bool(_sky)) continue;  // the other view shows it
         const float m = 2 * f.size + 2;  // a flake just off the screen still shows an edge
         if (f.x < _screen.x - m || f.x > _screen.right() + m || f.y < _screen.y - m ||
             f.y > _screen.bottom() + m)

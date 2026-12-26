@@ -325,3 +325,65 @@ TEST(world_some_pieces_are_snowflakes) {
     CHECK(light > 0);                 // soft snowflakes
     CHECK(light < w.flakes().size());  // and some heavy lumps
 }
+
+static const Rect kScreen{0, 0, 1470, 956};
+
+static float highest(const SnowWorld& w) {
+    float top = 0;
+    w.forEachCap([&](uint32_t, const SnowCap& c, const std::vector<Span>&) {
+        for (size_t i = 0; i < c.columns(); ++i) top = std::fmax(top, c.height(i));
+    });
+    return top;
+}
+
+static void run(SnowWorld& w, int seconds) {
+    for (int i = 0; i < 30 * seconds; ++i) w.step(1.f / 30.f);
+}
+
+TEST(world_snowfall_builds_the_caps_up_to_the_limit) {
+    SnowWorld w;
+    w.setWorldBottom(976);
+    w.syncWindows({win(1, 300, 400, 800)});
+    const float before = capTotal(w);
+    w.setSnowfall({kScreen});
+    CHECK(w.isActive());
+    run(w, 60);
+    CHECK(capTotal(w) > before);
+    run(w, 540);  // ten minutes in all
+    CHECK(highest(w) > SnowCap::kBaseHeight + 5);
+    CHECK(highest(w) <= SnowCap::kMaxHeight);
+    CHECK(w.flakes().size() > 50 && w.flakes().size() < 400);  // a calm snowfall
+}
+
+TEST(world_snowfall_stops_and_the_world_goes_idle) {
+    SnowWorld w;
+    w.setWorldBottom(976);
+    w.setSnowfall({kScreen});
+    run(w, 5);
+    CHECK(!w.flakes().empty());
+    w.setSnowfall({});
+    run(w, 30);
+    CHECK(!w.isActive());
+}
+
+TEST(world_snowfall_disappears_behind_windows) {
+    SnowWorld w;
+    w.setWorldBottom(976);
+    const Rect window{300, 400, 800, 300};
+    w.syncWindows({{1, window}});
+    w.setSnowfall({kScreen});
+    for (int i = 0; i < 900; ++i) {
+        w.step(1.f / 30.f);
+        for (const Flake& f : w.flakes()) CHECK(!window.contains(f.x, f.y) || f.vy <= 0);
+    }
+}
+
+TEST(world_snow_under_the_menu_bar_stays_low) {
+    SnowWorld w;
+    w.setWorldBottom(976);
+    w.setWorkAreas({Rect{0, 33, 1470, 923}});
+    w.syncWindows({win(1, 0, 33, 1470, 800)});  // maximized
+    w.setSnowfall({kScreen});
+    run(w, 300);
+    CHECK(highest(w) <= 14.f);
+}

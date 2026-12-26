@@ -10,9 +10,9 @@ namespace {
 constexpr float kMinWidth = 20.f;
 constexpr float kMassVanishShare = 0.6f;
 constexpr size_t kMassVanishMinWindows = 3;
-// Cursor affects snow only in a band around the edge: up to 30 pt above it
-// (where the snow is) and 8 pt below it (top of the title bar).
-constexpr float kCursorAbove = 30.f;
+// Cursor affects snow only in a band around the edge: as high above it as
+// snow can be and 8 pt below it (top of the title bar).
+constexpr float kCursorAbove = SnowCap::kMaxHeight + 2.f;
 constexpr float kCursorBelow = 8.f;
 // Landing tolerance below the edge. It must be more than a flake falls in one
 // frame (260 pt/s * 1/20 s = 13 pt), or flakes skip over thin snow.
@@ -20,6 +20,7 @@ constexpr float kLandBelow = 14.f;
 // Peak height of the heap a landed flake leaves. The whole heap holds about
 // as much snow as the flake took away (kHeightPerFlake), so snow comes back.
 constexpr float kLandAmount = 1.2f;
+constexpr float kSkyLandAmount = 0.35f;  // snowfall builds up slowly, over minutes
 constexpr float kSettleRadius = 40.f;  // how far around a hit snow may slide
 // One loose flake stands for this much cap height. Every flake is a
 // composited layer, so this sets the cost of an avalanche.
@@ -32,6 +33,9 @@ constexpr float kSweepKeep = 2.f;
 constexpr int kMaxSweepSteps = 60;    // a cursor jump across screens is cut short
 constexpr float kHeightPerClump = 18.f;  // swept snow that makes one clump
 constexpr float kFlakeShare = 0.65f;     // share of pieces that are light snowflakes
+// Snowfall: new snowflakes per second for every 1000 pt of screen width.
+constexpr float kSnowfallRate = 10.f;
+constexpr float kLimitUnderMenuBar = 14.f;  // a maximized window keeps this much
 // The Dock's corner radius grows with its thickness.
 constexpr float kDockCornerShare = 0.27f;
 
@@ -68,13 +72,54 @@ float SnowWorld::rand01() {
     return (rng_ >> 8) / float(1u << 24);
 }
 
-void SnowWorld::maybeMakeFlake(Flake& f) {
-    if (rand01() >= kFlakeShare) return;
+void SnowWorld::makeFlake(Flake& f) {
     f.shape = 1 + static_cast<int>(rand01() * kFluffShapes);
     const float r = rand01();
     f.size = 1.2f + 4.8f * r * r;  // many small (far) ones, few big (near) ones
     f.angle = rand01() * 6.28f;
     f.spin = (rand01() - 0.5f) * 1.2f;  // turns slowly, either way
+}
+
+void SnowWorld::maybeMakeFlake(Flake& f) {
+    if (rand01() < kFlakeShare) makeFlake(f);
+}
+
+void SnowWorld::spawnSnowfall(float dt) {
+    for (const Rect& screen : sky_) {
+        skyDue_ += kSnowfallRate * screen.w / 1000.f * dt;
+        for (; skyDue_ >= 1.f; skyDue_ -= 1.f) {
+            Flake f;
+            makeFlake(f);
+            f.x = screen.x + rand01() * screen.w;
+            f.y = screen.y - 8.f;  // just above the screen
+            f.vy = 60.f;
+            f.sky = true;
+            if (!pool_.spawn(f)) return;
+        }
+    }
+}
+
+float SnowWorld::limitFor(const Rect& r) const {
+    const float middle = r.x + r.w / 2;
+    for (const Rect& a : workAreas_) {
+        if (middle < a.x || middle >= a.right() || r.y < a.y - 40.f || r.y >= a.bottom()) continue;
+        return std::clamp(r.y - a.y, kLimitUnderMenuBar, SnowCap::kMaxHeight);
+    }
+    return SnowCap::kMaxHeight;
+}
+
+void SnowWorld::setWorkAreas(std::vector<Rect> areas) {
+    workAreas_ = std::move(areas);
+    for (auto& [id, e] : caps_) {
+        e.cap.setLimit(limitFor(e.bounds));
+        markCapDirty(e.cap);
+    }
+}
+
+bool SnowWorld::insideWindow(const Flake& f) const {
+    for (const auto& [id, e] : caps_)
+        if (e.bounds.contains(f.x, f.y)) return true;
+    return false;
 }
 
 bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack,
@@ -93,6 +138,7 @@ bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack,
                                       SnowCap(w.bounds.x, w.bounds.right(), w.bounds.y, w.id,
                                               kWindowCornerRadius),
                                       std::move(visible)});
+            caps_.at(w.id).cap.setLimit(limitFor(w.bounds));
             markCapDirty(caps_.at(w.id).cap);
             changed = true;
             continue;
@@ -101,6 +147,7 @@ bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack,
         if (!sameRect(e.bounds, w.bounds)) {
             markCapDirty(e.cap);
             e.cap.refit(w.bounds.x, w.bounds.right(), w.bounds.y);
+            e.cap.setLimit(limitFor(w.bounds));
             e.bounds = w.bounds;
             markCapDirty(e.cap);
             changed = true;
@@ -169,12 +216,14 @@ bool SnowWorld::setDock(std::optional<Rect> dock) {
             kDockId, Entry{*dock, SnowCap(dock->x, dock->right(), dock->y, kDockId,
                                           dockCornerRadius(*dock)),
                            std::move(visible)});
+        nit->second.cap.setLimit(limitFor(*dock));
         markCapDirty(nit->second.cap);
         return true;
     }
     if (!sameRect(it->second.bounds, *dock)) {
         markCapDirty(it->second.cap);
         it->second.cap.refit(dock->x, dock->right(), dock->y);
+        it->second.cap.setLimit(limitFor(*dock));
         it->second.bounds = *dock;
         it->second.visible = std::move(visible);
         markCapDirty(it->second.cap);
@@ -238,20 +287,22 @@ bool SnowWorld::tryLand(Flake& f) {
         if (f.y > base + kLandBelow) continue;
         if (f.y < base - c.heightAtX(f.x)) continue;
         if (!inSpans(e.visible, f.x)) continue;
-        c.addAt(f.x, kLandAmount);
+        if (!c.addAt(f.x, f.sky ? kSkyLandAmount : kLandAmount)) return true;  // full: nothing to redraw
         c.settle(f.x, kSettleRadius);
         markDirty({f.x - kSettleRadius, c.edgeY() - SnowCap::kMaxHeight - 2.f, 2.f * kSettleRadius,
                    SnowCap::kMaxHeight + c.dropDepth() + 4.f});
         return true;
     }
-    return false;
+    // Snowfall that drifted behind a window is not seen: drop it, save work.
+    return f.sky && insideWindow(f);
 }
 
 bool SnowWorld::step(float dt) {
+    spawnSnowfall(dt);
     const bool hadFlakes = pool_.alive() > 0;
     if (hadFlakes)
         pool_.step(dt, worldBottom_, [this](Flake& f) { return tryLand(f); });
-    return hadFlakes;
+    return hadFlakes || !sky_.empty();
 }
 
 std::optional<Rect> SnowWorld::takeDirtyRect() {

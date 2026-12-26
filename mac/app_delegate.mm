@@ -24,7 +24,9 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
 
 @implementation AppDelegate {
     std::unique_ptr<snow::SnowWorld> _world;
-    NSMutableArray<NSWindow*>* _overlays;
+    NSMutableArray<NSWindow*>* _overlays;    // above the windows: caps and clumps
+    NSMutableArray<NSWindow*>* _skyWindows;  // behind the windows: snowfall
+    BOOL _snowfall;
     NSMutableArray<OverlayView*>* _views;
     NSStatusItem* _statusItem;
     NSMenuItem* _accessItem;
@@ -63,6 +65,9 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     _world = std::make_unique<snow::SnowWorld>(3000);
     _debug = getenv("MACSNOW_DEBUG") != nullptr;
     _overlays = [NSMutableArray array];
+    _skyWindows = [NSMutableArray array];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"snowfall" : @YES}];
+    _snowfall = [NSUserDefaults.standardUserDefaults boolForKey:@"snowfall"];
     _views = [NSMutableArray array];
 
     [self buildStatusItem];
@@ -109,6 +114,9 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     NSMenu* menu = [[NSMenu alloc] init];
     NSMenuItem* fresh = [menu addItemWithTitle:@"Fresh Snow" action:@selector(freshSnow:) keyEquivalent:@""];
     fresh.target = self;
+    NSMenuItem* snowfall = [menu addItemWithTitle:@"Snowfall" action:@selector(toggleSnowfall:) keyEquivalent:@""];
+    snowfall.target = self;
+    snowfall.state = _snowfall ? NSControlStateValueOn : NSControlStateValueOff;
     _accessItem = [menu addItemWithTitle:@"" action:@selector(enableExactDock:) keyEquivalent:@""];
     _accessItem.target = self;
     menu.autoenablesItems = NO;
@@ -137,41 +145,69 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     requestAccessibility();
 }
 
+// A transparent click-through window over one screen, at the given level.
+- (NSWindow*)overlayOn:(NSScreen*)screen level:(NSInteger)level sky:(BOOL)sky {
+    NSWindow* w = [[NSWindow alloc] initWithContentRect:screen.frame
+                                              styleMask:NSWindowStyleMaskBorderless
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    w.releasedWhenClosed = NO;
+    w.opaque = NO;
+    w.backgroundColor = NSColor.clearColor;
+    w.hasShadow = NO;
+    w.ignoresMouseEvents = YES;
+    w.level = level;
+    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                           NSWindowCollectionBehaviorStationary |
+                           NSWindowCollectionBehaviorIgnoresCycle;
+    [w setFrame:screen.frame display:NO];
+
+    OverlayView* v = [[OverlayView alloc] initWithScreenRect:cocoaToCG(screen.frame)
+                                                       scale:screen.backingScaleFactor
+                                                       world:_world.get()
+                                                         sky:sky];
+    w.contentView = v;
+    [w orderFrontRegardless];
+    [_views addObject:v];
+    return w;
+}
+
 - (void)rebuildOverlays {
     for (NSWindow* w in _overlays) [w orderOut:nil];
+    for (NSWindow* w in _skyWindows) [w orderOut:nil];
     [_overlays removeAllObjects];
+    [_skyWindows removeAllObjects];
     [_views removeAllObjects];
 
     float worldBottom = 0;
+    std::vector<snow::Rect> workAreas;
     for (NSScreen* screen in NSScreen.screens) {
-        const snow::Rect cg = cocoaToCG(screen.frame);
-        worldBottom = std::max(worldBottom, cg.bottom());
-
-        NSWindow* w = [[NSWindow alloc] initWithContentRect:screen.frame
-                                                  styleMask:NSWindowStyleMaskBorderless
-                                                    backing:NSBackingStoreBuffered
-                                                      defer:NO];
-        w.releasedWhenClosed = NO;
-        w.opaque = NO;
-        w.backgroundColor = NSColor.clearColor;
-        w.hasShadow = NO;
-        w.ignoresMouseEvents = YES;
-        w.level = NSStatusWindowLevel;  // above the Dock, below menus and popups
-        w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-                               NSWindowCollectionBehaviorStationary |
-                               NSWindowCollectionBehaviorIgnoresCycle;
-        [w setFrame:screen.frame display:NO];
-
-        OverlayView* v = [[OverlayView alloc] initWithScreenRect:cg
-                                                           scale:screen.backingScaleFactor
-                                                           world:_world.get()];
-        w.contentView = v;
-        [w orderFrontRegardless];
-        [_overlays addObject:w];
-        [_views addObject:v];
+        worldBottom = std::max(worldBottom, cocoaToCG(screen.frame).bottom());
+        workAreas.push_back(cocoaToCG(screen.visibleFrame));
+        // Snowfall sits just above the desktop icons, under every window.
+        [_skyWindows addObject:[self overlayOn:screen
+                                         level:CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1
+                                           sky:YES]];
+        // Snow caps: above the Dock, below menus and popups.
+        [_overlays addObject:[self overlayOn:screen level:NSStatusWindowLevel sky:NO]];
     }
     _world->setWorldBottom(worldBottom + 20);
+    _world->setWorkAreas(workAreas);
     [self redrawCaps:snow::Rect{-1e6f, -1e6f, 2e6f, 2e6f}];
+}
+
+// Snow falls on every screen that is not hidden by a fullscreen app.
+- (void)updateSnowfall {
+    std::vector<snow::Rect> sky;
+    if (_snowfall) {
+        for (NSScreen* screen in NSScreen.screens) {
+            const snow::Rect r = cocoaToCG(screen.frame);
+            bool covered = false;
+            for (const snow::Rect& h : _hidden) covered |= h.contains(r.x + r.w / 2, r.y + r.h / 2);
+            if (!covered) sky.push_back(r);
+        }
+    }
+    _world->setSnowfall(sky);
 }
 
 - (void)redrawCaps:(snow::Rect)r {
@@ -188,6 +224,13 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
 }
 
 - (void)spaceChanged:(NSNotification*)note {
+    [self poll];
+}
+
+- (void)toggleSnowfall:(NSMenuItem*)item {
+    _snowfall = !_snowfall;
+    item.state = _snowfall ? NSControlStateValueOn : NSControlStateValueOff;
+    [NSUserDefaults.standardUserDefaults setBool:_snowfall forKey:@"snowfall"];
     [self poll];
 }
 
@@ -257,6 +300,7 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     }
     if (moved) _fastUntil = now + kFastFor;  // follow a dragged window closely
     if (_debug) [self debugPoll:windows moved:moved now:now];
+    [self updateSnowfall];
     [self afterWorldChange];
     [self schedulePoll:now < _fastUntil];
 }
@@ -364,7 +408,8 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     const bool moving = _world->step(dt);
     ++_statFrames;
     for (OverlayView* v in _views) [v updateFlakes];
-    if (auto r = _world->takeDirtyRect()) [self redrawCaps:*r];
+    // Caps that snow lands on are redrawn by the poll, a few times a second:
+    // redrawing them on every frame would cost much more and look the same.
 
     if (!moving) [self stopFrames];
 }

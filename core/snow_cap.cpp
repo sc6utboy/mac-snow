@@ -50,11 +50,11 @@ size_t sampleCount(float x0, float x1) {
 
 SnowCap::SnowCap(float x0, float x1, float edgeY, uint32_t seed, float cornerRadius)
     : x0_(x0), x1_(x1), edgeY_(edgeY), radius_(std::max(0.f, cornerRadius)),
-      h_(sampleCount(x0, x1)) {
+      seed_(seed), h_(sampleCount(x0, x1)) {
     // Wide smooth drifts (60 pt) plus a little unevenness (14 pt).
     for (size_t i = 0; i < h_.size(); ++i) {
         float drift = noise(seed, i, 30), ripple = noise(seed + 1, i, 7);
-        h_[i] = kMaxHeight * (0.30f + 0.62f * drift + 0.08f * ripple) * taperAt(columnX(i));
+        h_[i] = kBaseHeight * (0.30f + 0.62f * drift + 0.08f * ripple) * taperAt(columnX(i));
     }
 }
 
@@ -105,7 +105,7 @@ void SnowCap::refit(float x0, float x1, float edgeY) {
     x0_ = x0; x1_ = x1; edgeY_ = edgeY;
     if (radius_ > 0.f)
         for (size_t i = 0; i < h_.size(); ++i)
-            h_[i] = std::min(h_[i], kMaxHeight * taperAt(columnX(i)));
+            h_[i] = std::min(h_[i], limitAt(i));
 }
 
 float SnowCap::removeAround(float x, float radius, float fraction, float keep) {
@@ -123,7 +123,11 @@ float SnowCap::removeAround(float x, float radius, float fraction, float keep) {
 }
 
 float SnowCap::limitAt(size_t i) const {
-    return radius_ > 0.f ? kMaxHeight * taperAt(columnX(i)) : kMaxHeight;
+    // The highest snow can get is hilly too (same hills as a new cap), so a
+    // long snowfall does not level everything into a flat slab.
+    const float hills = kMaxHeight * (0.65f + 0.35f * noise(seed_, i, 30));
+    const float limit = std::min(limit_, hills);
+    return radius_ > 0.f ? limit * taperAt(columnX(i)) : limit;
 }
 
 size_t SnowCap::columnAt(float x) const {
@@ -132,13 +136,21 @@ size_t SnowCap::columnAt(float x) const {
     return static_cast<size_t>(std::lround(std::clamp(f, 0.f, last)));
 }
 
-void SnowCap::addAt(float x, float amount) {
-    if (h_.empty() || x < x0_ || x > x1_) return;
+void SnowCap::setLimit(float limit) {
+    limit_ = std::clamp(limit, 0.f, kMaxHeight);
+    for (size_t i = 0; i < h_.size(); ++i) h_[i] = std::min(h_[i], limitAt(i));
+}
+
+bool SnowCap::addAt(float x, float amount) {
+    if (h_.empty() || x < x0_ || x > x1_) return false;
+    bool added = false;
     const size_t end = columnAt(x + kHeapRadius);
     for (size_t i = columnAt(x - kHeapRadius); i <= end; ++i) {
         const float add = amount * bell(std::fabs(columnX(i) - x), kHeapRadius);
-        if (add > 0.f) h_[i] = std::max(h_[i], std::min(limitAt(i), h_[i] + add));
+        const float next = std::min(limitAt(i), h_[i] + add);
+        if (next > h_[i]) h_[i] = next, added = true;
     }
+    return added;
 }
 
 void SnowCap::settle(float x, float radius) {

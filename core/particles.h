@@ -13,6 +13,7 @@ struct Flake {
     uint32_t from = 0;  // cap it was knocked off; it never lands back there
     int shape = 0;      // 0: a heavy lump, 1..kFluffShapes: a light snowflake
     float angle = 0, spin = 0;  // radians and radians per second
+    bool sky = false;           // part of the snowfall: shown behind the windows
 };
 
 // Fixed-capacity flake pool. Removal is swap-with-last, so order is not stable.

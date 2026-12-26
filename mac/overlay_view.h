@@ -9,12 +9,13 @@ namespace snow { class SnowWorld; }
 // Inputs are CG global coordinates (top-left origin, y down).
 // It has no full-screen backing store: each snow cap is a small layer with
 // its own bitmap, redrawn only when that cap changes, and each loose flake
-// is a tiny layer showing one shared dot image, so the GPU composites flakes
+// is a tiny layer showing one of a few shared images, so the GPU composites flakes
 // and nothing is rasterized per frame.
 @interface OverlayView : NSView
 - (instancetype)initWithScreenRect:(snow::Rect)screenCG
                              scale:(CGFloat)scale
-                             world:(const snow::SnowWorld*)world;
+                             world:(const snow::SnowWorld*)world
+                               sky:(BOOL)sky;  // YES: shows the snowfall only
 // Adds, moves or removes cap layers to match the world, and redraws the caps
 // that touch `changed` (CG global coordinates).
 - (void)updateCapsChangedIn:(snow::Rect)changed;
