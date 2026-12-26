@@ -129,36 +129,57 @@ CGImageRef renderCap(const snow::SnowCap& c, const std::vector<snow::Span>& visi
     CGContextRelease(ctx);
     return img;
 }
-// A soft white dot; every flake layer shows this same image, scaled.
-CGImageRef makeFlakeImage(CGFloat scale) {
-    const size_t px = size_t(8 * scale);
+// The small pictures of flying snow. Each is drawn once and then shared by all
+// the flake layers, so a thousand flakes cost no extra drawing.
+constexpr int kLump = 0, kFirstFluff = 1;
+constexpr int kPictures = kFirstFluff + snow::kFluffShapes;
+constexpr CGFloat kSprite = 16;  // side of every picture, in points
+
+// A round spot that is solid in the middle and fades to nothing at the edge.
+void softSpot(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat radius, CGFloat grey, CGFloat alpha) {
+    const CGFloat colors[] = {grey, grey, grey, alpha,   // middle
+                              grey, grey, grey, 0.0};    // edge
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(nullptr, px, px, 8, 0, cs,
-                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGGradientRef fade = CGGradientCreateWithColorComponents(cs, colors, nullptr, 2);
+    // "Before start" also fills the solid middle inside the small circle.
+    CGContextDrawRadialGradient(ctx, fade, CGPointMake(x, y), radius * 0.25, CGPointMake(x, y),
+                                radius, kCGGradientDrawsBeforeStartLocation);
+    CGGradientRelease(fade);
     CGColorSpaceRelease(cs);
-    if (!ctx) return nullptr;
-    CGContextSetRGBFillColor(ctx, 1, 1, 1, 0.92);
-    CGContextFillEllipseInRect(ctx, CGRectMake(0.5, 0.5, px - 1.0, px - 1.0));
-    CGImageRef img = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
-    return img;
 }
-// A lumpy piece of snow: a few overlapping circles.
-CGImageRef makeClumpImage(CGFloat scale) {
-    const size_t px = size_t(16 * scale);
+
+// Draws one picture: many soft spots scattered around the middle make an
+// uneven tuft. A lump has more of them, packed densely.
+CGImageRef makePicture(int which, CGFloat scale) {
+    const size_t px = size_t(kSprite * scale);
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(nullptr, px, px, 8, 0, cs,
                                              kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
     CGColorSpaceRelease(cs);
     if (!ctx) return nullptr;
     CGContextScaleCTM(ctx, scale, scale);
-    // x, y, size of each circle inside the 16 x 16 square
-    const CGRect parts[] = {{{1, 4}, {9, 9}}, {{6, 6}, {9, 8}}, {{4, 1}, {8, 8}}, {{5, 8}, {7, 7}}};
-    CGContextSetShadowWithColor(ctx, CGSizeZero, 2.0,
-                                [NSColor colorWithSRGBRed:0.1 green:0.15 blue:0.3 alpha:0.4].CGColor);
-    CGContextBeginTransparencyLayer(ctx, nullptr);  // one shadow around the whole lump
-    CGContextSetRGBFillColor(ctx, 0.93, 0.93, 0.93, 1);
-    for (const CGRect& r : parts) CGContextFillEllipseInRect(ctx, r);
+
+    // A faint bluish shade, so that white snow is not lost on a white window.
+    CGContextSetShadowWithColor(ctx, CGSizeZero, scale,
+                                [NSColor colorWithSRGBRed:0.2 green:0.3 blue:0.5 alpha:0.35].CGColor);
+    CGContextBeginTransparencyLayer(ctx, nullptr);
+
+    const bool lump = which == kLump;
+    uint32_t seed = 77u + which * 1013u;  // same picture at every start
+    auto rand01 = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) / float(1u << 24);
+    };
+    const CGFloat middle = kSprite / 2;
+    softSpot(ctx, middle, middle, lump ? 6.0 : 5.0, lump ? 0.92 : 1.0, 1.0);
+    for (int i = 0; i < (lump ? 16 : 9); ++i) {
+        const float angle = rand01() * 6.28f, away = rand01() * (lump ? 4.2f : 4.6f);
+        const float radius = 1.2f + rand01() * (lump ? 2.0f : 1.6f);
+        const float grey = lump ? 0.88f + 0.12f * rand01() : 1.0f;
+        softSpot(ctx, middle + away * std::cos(angle), middle + away * std::sin(angle), radius,
+                 grey, lump ? 0.95 : 0.75);
+    }
+
     CGContextEndTransparencyLayer(ctx);
     CGImageRef img = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
@@ -176,13 +197,11 @@ CGImageRef makeClumpImage(CGFloat scale) {
     NSMutableDictionary<NSNumber*, CALayer*>* _capLayers;
     NSMutableArray<CALayer*>* _flakeLayers;
     size_t _flakesShown;
-    CGImageRef _flakeImage;  // one soft dot shared by every flake layer
-    CGImageRef _clumpImage;  // and one lump shared by every big piece
+    CGImageRef _pictures[kPictures];  // the lump and the snowflakes
 }
 
 - (void)dealloc {
-    if (_flakeImage) CGImageRelease(_flakeImage);
-    if (_clumpImage) CGImageRelease(_clumpImage);
+    for (CGImageRef picture : _pictures) CGImageRelease(picture);  // null is fine
 }
 
 - (instancetype)initWithScreenRect:(snow::Rect)screenCG
@@ -268,11 +287,12 @@ CGImageRef makeClumpImage(CGFloat scale) {
     [CATransaction setDisableActions:YES];
 
     size_t used = 0;
-    if (!_flakeImage) _flakeImage = makeFlakeImage(_scale);
-    if (!_clumpImage) _clumpImage = makeClumpImage(_scale);
+    for (int i = 0; i < kPictures; ++i)
+        if (!_pictures[i]) _pictures[i] = makePicture(i, _scale);
     for (const snow::Flake& f : _world->flakes()) {
-        if (f.x < _screen.x - 4 || f.x > _screen.right() + 4 || f.y < _screen.y - 4 ||
-            f.y > _screen.bottom() + 4)
+        const float m = 2 * f.size + 2;  // a flake just off the screen still shows an edge
+        if (f.x < _screen.x - m || f.x > _screen.right() + m || f.y < _screen.y - m ||
+            f.y > _screen.bottom() + m)
             continue;
         CALayer* l;
         if (used < _flakeLayers.count) {
@@ -283,10 +303,14 @@ CGImageRef makeClumpImage(CGFloat scale) {
             [_flakeLayers addObject:l];
             [_flakesLayer addSublayer:l];
         }
-        const CGFloat d = 2 * f.size;
-        // Big pieces are lumps, small ones are dots. Layers are reused.
-        id image = (__bridge id)(f.size >= 2.5f ? _clumpImage : _flakeImage);
+        const CGFloat d = 2.6 * f.size;  // the soft edge takes part of the picture
+        // Layers are reused, so set the picture, turn and brightness each time.
+        const int which = f.shape > 0 ? kFirstFluff + f.shape - 1 : kLump;
+        id image = (__bridge id)_pictures[which];
         if (l.contents != image) l.contents = image;
+        l.affineTransform = CGAffineTransformMakeRotation(f.angle);
+        // Small snowflakes look far away, so they are paler.
+        l.opacity = f.shape > 0 ? std::min(0.95f, 0.45f + 0.12f * f.size) : 1.f;
         if (l.bounds.size.width != d) l.bounds = CGRectMake(0, 0, d, d);
         l.position = CGPointMake(f.x - _screen.x, _screen.h - (f.y - _screen.y));
         if (l.hidden) l.hidden = NO;

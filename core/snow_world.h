@@ -62,6 +62,7 @@ private:
 
     void shatter(const Entry& e);
     float rand01();
+    void maybeMakeFlake(Flake& f);  // some pieces become light snowflakes
     bool tryLand(Flake& f);
     void markDirty(const Rect& r);
     void markCapDirty(const SnowCap& c);

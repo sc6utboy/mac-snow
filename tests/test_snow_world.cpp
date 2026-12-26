@@ -99,8 +99,8 @@ TEST(world_settles_to_idle) {
     w.syncWindows({win(1, 100, 100), win(2, 600, 300)});
     w.syncWindows({win(1, 100, 100)});
     int i = 0;
-    while (w.step(1.f / 60.f) && i < 600) ++i;
-    CHECK(i < 600);
+    while (w.step(1.f / 60.f) && i < 1200) ++i;
+    CHECK(i < 1200);  // light snowflakes: the screen is quiet within 20 s
     CHECK(!w.isActive());
 }
 
@@ -255,15 +255,21 @@ TEST(world_other_screen_stays_live_while_one_is_frozen) {
 }
 
 TEST(world_flakes_do_not_fall_through_thin_snow) {
-    // Window 1 closes above window 2; some flakes reach the thin end of its
-    // cap. They must land there, not fly on through the window.
+    // The cursor sweeps window 2 down to a thin layer. Then window 1 closes
+    // above it: the falling pieces must land, not fly on through the window.
     SnowWorld w;
-    w.syncWindows({win(1, 300, 100), win(2, 500, 500, 400)});
+    w.setWorldBottom(1000);
+    w.syncWindows({win(1, 550, 100), win(2, 500, 500, 400)});
+    for (int pass = 0; pass < 4; ++pass)
+        for (float x = 510; x <= 890; x += 10) w.onCursor(x, 495, 10, 0);
+    while (w.step(1.f / 20.f)) {}
     w.syncWindows({win(2, 500, 500, 400)});
     bool fellThrough = false;
     for (int i = 0; i < 600 && w.step(1.f / 20.f); ++i)
         for (const Flake& f : w.flakes())
-            if (f.x > 506 && f.x < 894 && f.y > 530) fellThrough = true;
+            // Snowflakes are left out: they flutter and may drift in under the
+            // window from the side, and are too slow to skip over the snow.
+            if (f.shape == 0 && f.x > 506 && f.x < 894 && f.y > 530) fellThrough = true;
     CHECK(!fellThrough);
 }
 
@@ -305,4 +311,17 @@ TEST(world_vertical_flick_hits_the_snow_it_crosses) {
     const float before = capTotal(w);
     w.onCursor(250, 200, 0, 200);  // one event from above the window to below it
     CHECK(capTotal(w) < before);
+}
+
+TEST(world_some_pieces_are_snowflakes) {
+    SnowWorld w;
+    w.syncWindows({win(1, 100, 100), win(2, 600, 300)});
+    w.syncWindows({win(1, 100, 100)});
+    size_t light = 0;
+    for (const Flake& f : w.flakes()) {
+        CHECK(f.shape >= 0 && f.shape <= kFluffShapes);
+        if (f.shape > 0) ++light;
+    }
+    CHECK(light > 0);                 // soft snowflakes
+    CHECK(light < w.flakes().size());  // and some heavy lumps
 }

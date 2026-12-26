@@ -33,3 +33,28 @@ TEST(pool_landing_removes) {
     p.step(0.1f, 1000, [](Flake&) { return true; });
     CHECK(p.alive() == 0);
 }
+
+TEST(pool_snowflakes_fall_slower_and_turn) {
+    ParticlePool p(10);
+    Flake lump{0, 0, 0, 0, 3};
+    Flake star{100, 0, 0, 0, 6};
+    star.shape = 1;
+    star.spin = 2;
+    p.spawn(lump);
+    p.spawn(star);
+    for (int i = 0; i < 60; ++i) p.step(1.f / 30.f, 100000, neverLand);
+    CHECK(p.flakes()[1].y < 0.6f * p.flakes()[0].y);
+    CHECK_NEAR(p.flakes()[1].angle, 4, 1e-3);  // 2 rad/s for 2 s
+    CHECK(p.flakes()[0].angle == 0);
+}
+
+TEST(pool_bigger_snowflakes_fall_faster) {
+    ParticlePool p(10);
+    Flake small{0, 0, 0, 0, 1.5f}, big{100, 0, 0, 0, 6};
+    small.shape = big.shape = 1;
+    p.spawn(small);
+    p.spawn(big);
+    for (int i = 0; i < 90; ++i) p.step(1.f / 30.f, 100000, neverLand);
+    CHECK(p.flakes()[1].vy > p.flakes()[0].vy + 50);
+    CHECK_NEAR(p.flakes()[0].vy, 72.5, 2);  // steady, no longer speeding up
+}

@@ -31,6 +31,7 @@ constexpr float kSweepStep = 12.f;
 constexpr float kSweepKeep = 2.f;
 constexpr int kMaxSweepSteps = 60;    // a cursor jump across screens is cut short
 constexpr float kHeightPerClump = 18.f;  // swept snow that makes one clump
+constexpr float kFlakeShare = 0.65f;     // share of pieces that are light snowflakes
 // The Dock's corner radius grows with its thickness.
 constexpr float kDockCornerShare = 0.27f;
 
@@ -65,6 +66,15 @@ SnowWorld::SnowWorld(size_t maxFlakes) : pool_(maxFlakes) {}
 float SnowWorld::rand01() {
     rng_ = rng_ * 1664525u + 1013904223u;
     return (rng_ >> 8) / float(1u << 24);
+}
+
+void SnowWorld::maybeMakeFlake(Flake& f) {
+    if (rand01() >= kFlakeShare) return;
+    f.shape = 1 + static_cast<int>(rand01() * kFluffShapes);
+    const float r = rand01();
+    f.size = 1.2f + 4.8f * r * r;  // many small (far) ones, few big (near) ones
+    f.angle = rand01() * 6.28f;
+    f.spin = (rand01() - 0.5f) * 1.2f;  // turns slowly, either way
 }
 
 bool SnowWorld::syncWindows(const std::vector<WindowInfo>& frontToBack,
@@ -139,6 +149,7 @@ void SnowWorld::shatter(const Entry& e) {
             f.vx = (rand01() - 0.5f) * 30.f;
             f.vy = -rand01() * 40.f;
             f.size = 1.5f + rand01() * 1.5f;
+            maybeMakeFlake(f);
             if (!pool_.spawn(f)) return;
         }
     }
@@ -212,6 +223,7 @@ void SnowWorld::onCursor(float x, float y, float dx, float dy) {
             f.vy = -10.f - 60.f * rand01();
             f.size = 2.f + rand01() * 3.5f;
             f.from = id;
+            maybeMakeFlake(f);
             if (!pool_.spawn(f)) return;
         }
     }
