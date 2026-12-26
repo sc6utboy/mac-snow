@@ -28,6 +28,7 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     NSMutableArray<NSWindow*>* _skyWindows;  // behind the windows: snowfall
     BOOL _snowfall;
     BOOL _trees;
+    BOOL _garland;
     NSMutableArray<OverlayView*>* _views;
     NSStatusItem* _statusItem;
     NSMenuItem* _accessItem;
@@ -67,9 +68,14 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     _debug = getenv("MACSNOW_DEBUG") != nullptr;
     _overlays = [NSMutableArray array];
     _skyWindows = [NSMutableArray array];
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"snowfall" : @YES, @"trees" : @YES}];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        @"snowfall" : @YES,
+        @"trees" : @YES,
+        @"garland" : @YES
+    }];
     _snowfall = [NSUserDefaults.standardUserDefaults boolForKey:@"snowfall"];
     _trees = [NSUserDefaults.standardUserDefaults boolForKey:@"trees"];
+    _garland = [NSUserDefaults.standardUserDefaults boolForKey:@"garland"];
     _views = [NSMutableArray array];
 
     [self buildStatusItem];
@@ -122,6 +128,9 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     NSMenuItem* trees = [menu addItemWithTitle:@"Trees" action:@selector(toggleTrees:) keyEquivalent:@""];
     trees.target = self;
     trees.state = _trees ? NSControlStateValueOn : NSControlStateValueOff;
+    NSMenuItem* garland = [menu addItemWithTitle:@"Garland" action:@selector(toggleGarland:) keyEquivalent:@""];
+    garland.target = self;
+    garland.state = _garland ? NSControlStateValueOn : NSControlStateValueOff;
     _accessItem = [menu addItemWithTitle:@"" action:@selector(enableExactDock:) keyEquivalent:@""];
     _accessItem.target = self;
     menu.autoenablesItems = NO;
@@ -246,6 +255,13 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     [self poll];
 }
 
+- (void)toggleGarland:(NSMenuItem*)item {
+    _garland = !_garland;
+    item.state = _garland ? NSControlStateValueOn : NSControlStateValueOff;
+    [NSUserDefaults.standardUserDefaults setBool:_garland forKey:@"garland"];
+    [self poll];
+}
+
 - (void)freshSnow:(id)sender {
     _world->clear();
     [self poll];
@@ -313,7 +329,10 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
     if (moved) _fastUntil = now + kFastFor;  // follow a dragged window closely
     if (_debug) [self debugPoll:windows moved:moved now:now];
     [self updateSnowfall];
-    for (OverlayView* v in _views) [v updateScenery:_dockRest shown:_trees];
+    for (OverlayView* v in _views) {
+        [v updateScenery:_dockRest shown:_trees];
+        [v updateGarlandShown:_garland];
+    }
     [self afterWorldChange];
     [self schedulePoll:now < _fastUntil];
 }

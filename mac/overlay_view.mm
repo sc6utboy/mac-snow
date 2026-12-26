@@ -195,6 +195,8 @@ CGImageRef makePicture(int which, CGFloat scale) {
     BOOL _sky;  // the view behind the windows: snowfall and trees, no caps
     std::vector<snow::SceneryGroup> _scenery;  // what is drawn now
     NSMutableArray<CALayer*>* _sceneryLayers;
+    CALayer* _garland;
+    snow::Rect _garlandArea;  // where the garland is drawn now
     CALayer* _capsLayer;
     CALayer* _flakesLayer;
     std::unordered_map<uint32_t, snow::Rect> _capAreas;  // id -> area drawn
@@ -290,10 +292,10 @@ CGImageRef makePicture(int which, CGFloat scale) {
 
 // A layer with one or several ready pictures. Core Animation swaps them itself:
 // the app does no work, and the screen changes only a few times a second.
-- (void)addSceneryLayer:(CGRect)frame
-                 frames:(NSArray*)frames
-                  every:(CFTimeInterval)step
-             startingAt:(CFTimeInterval)offset {
+- (CALayer*)addPictureLayer:(CGRect)frame
+                     frames:(NSArray*)frames
+                      every:(CFTimeInterval)step
+                 startingAt:(CFTimeInterval)offset {
     CALayer* l = [CALayer layer];
     l.contentsScale = _scale;
     l.frame = frame;
@@ -309,7 +311,33 @@ CGImageRef makePicture(int which, CGFloat scale) {
         [l addAnimation:a forKey:@"frames"];
     }
     [_capsLayer addSublayer:l];  // under the falling snow
-    [_sceneryLayers addObject:l];
+    return l;
+}
+
+- (void)updateGarlandShown:(BOOL)shown {
+    if (!_sky) return;
+    snow::Rect wanted;
+    if (shown) {
+        // It hangs right under the menu bar, whatever its height on this screen.
+        NSScreen* screen = self.window.screen;
+        const float menuBar = NSMaxY(screen.frame) - NSMaxY(screen.visibleFrame);
+        wanted = {_screen.x, _screen.y + menuBar, _screen.w, snow::kGarlandHeight};
+    }
+    if (sameRect(wanted, _garlandArea)) return;  // the usual case: nothing to do
+    _garlandArea = wanted;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [_garland removeFromSuperlayer];
+    _garland = nil;
+    if (wanted.w > 0) {
+        const snow::Garland garland = snow::layoutGarland(wanted.w);
+        NSMutableArray* frames = [NSMutableArray array];
+        for (int i = 0; i < snow::kBulbGroups; ++i)
+            [frames addObject:CFBridgingRelease(renderGarland(garland, wanted.w, i, _scale))];
+        _garland = [self addPictureLayer:[self localRect:wanted] frames:frames every:0.7 startingAt:0];
+    }
+    [CATransaction commit];
 }
 
 - (void)updateScenery:(const std::optional<snow::Rect>&)dock shown:(BOOL)shown {
@@ -331,12 +359,18 @@ CGImageRef makePicture(int which, CGFloat scale) {
         NSMutableArray* frames = [NSMutableArray array];
         for (int i = 0; i < kShimmerFrames; ++i)
             [frames addObject:CFBridgingRelease(renderAsciiHill(g, i, _scale))];
-        [self addSceneryLayer:[self localRect:g.area] frames:frames every:0.45 startingAt:0];
+        [_sceneryLayers addObject:[self addPictureLayer:[self localRect:g.area]
+                                                  frames:frames
+                                                   every:0.45
+                                              startingAt:0]];
     }
     for (const snow::SceneryGroup& g : _scenery) {
         if (!g.trees.empty()) continue;
         NSArray* still = @[ CFBridgingRelease(renderDrift(g.area, trees, _scale)) ];
-        [self addSceneryLayer:[self localRect:g.area] frames:still every:0 startingAt:0];
+        [_sceneryLayers addObject:[self addPictureLayer:[self localRect:g.area]
+                                                  frames:still
+                                                   every:0
+                                              startingAt:0]];
     }
     for (const snow::Tree& t : trees) {
         // The sway: straight, right, straight, left.
@@ -348,7 +382,10 @@ CGImageRef makePicture(int which, CGFloat scale) {
         const CGRect r = CGRectMake(std::round(t.x - _screen.x - size.width / 2),
                                     std::round(t.foot), size.width, size.height);
         // Each tree starts at its own moment, so they do not move as one.
-        [self addSceneryLayer:r frames:frames every:0.9 startingAt:(t.seed % 7) * 0.5];
+        [_sceneryLayers addObject:[self addPictureLayer:r
+                                                  frames:frames
+                                                   every:0.9
+                                              startingAt:(t.seed % 7) * 0.5]];
     }
     [CATransaction commit];
 }
