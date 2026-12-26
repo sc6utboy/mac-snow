@@ -7,7 +7,7 @@ namespace snow {
 
 namespace {
 constexpr float kSwagWidth = 220.f;  // about this much between two pins
-constexpr float kPinY = 4.f;         // the wire at a pin
+constexpr float kPinY = 1.f;         // the wire at a pin: right at the top
 constexpr int kBulbsPerSwag = 8;
 }  // namespace
 
@@ -15,7 +15,7 @@ float garlandWireY(const Garland& g, float x) {
     for (size_t i = 0; i + 1 < g.knots.size(); ++i) {
         if (x > g.knots[i + 1]) continue;
         const float t = std::max(0.f, (x - g.knots[i]) / (g.knots[i + 1] - g.knots[i]));
-        const float depth = i % 2 == 0 ? 22.f : 17.f;  // deep and shallow in turn
+        const float depth = i % 2 == 0 ? 12.f : 9.f;   // deep and shallow in turn
         return kPinY + depth * 4 * t * (1 - t);        // a parabola
     }
     return kPinY;

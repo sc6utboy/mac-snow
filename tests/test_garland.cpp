@@ -22,7 +22,13 @@ TEST(garland_lights_hang_on_the_wire_in_three_groups) {
 TEST(garland_sags_between_pins_and_fits_its_height) {
     const Garland g = layoutGarland(1470);
     CHECK(garlandWireY(g, g.knots[1] / 2) > garlandWireY(g, 0) + 10);
-    for (const GarlandBulb& b : g.bulbs) CHECK(b.y + 30 <= kGarlandHeight);
+    for (const GarlandBulb& b : g.bulbs) CHECK(b.y + 40 <= kGarlandHeight);
+}
+
+TEST(garland_lights_cover_the_whole_width) {
+    const Garland g = layoutGarland(1470);
+    CHECK(g.bulbs.front().x < 20);
+    CHECK(g.bulbs.back().x > 1450);
 }
 
 TEST(garland_on_a_narrow_screen_is_one_swag) {

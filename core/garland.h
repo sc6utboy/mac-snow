@@ -5,7 +5,7 @@ namespace snow {
 
 // Where the parts of the garland under the menu bar are. x runs from the left
 // edge of the screen, y down from the line it hangs on. Units are points.
-constexpr float kGarlandHeight = 60.f;  // everything fits above this
+constexpr float kGarlandHeight = 56.f;  // everything fits above this
 constexpr int kBulbGroups = 3;          // groups of lights that dim in turn
 
 struct GarlandBulb {

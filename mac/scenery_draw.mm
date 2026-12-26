@@ -73,7 +73,7 @@ void radial(CGContextRef ctx, CGPoint centre, CGFloat radius, const CGFloat* inn
 // Two thin strands twisted around each other.
 void drawWire(CGContextRef ctx, const snow::Garland& g) {
     CGContextSetRGBStrokeColor(ctx, 0.13, 0.17, 0.14, 0.95);
-    CGContextSetLineWidth(ctx, 0.8);
+    CGContextSetLineWidth(ctx, 1.1);
     for (CGFloat side : {-1.0, 1.0}) {
         CGContextMoveToPoint(ctx, g.knots.front(), snow::garlandWireY(g, g.knots.front()));
         for (CGFloat x = g.knots.front(); x <= g.knots.back(); x += 1.5)
@@ -94,20 +94,20 @@ void drawBulb(CGContextRef ctx, const snow::GarlandBulb& b, bool bright) {
 
     const CGFloat clear[] = {r, g, bl, 0};
     const CGFloat wide[] = {r, g, bl, 0.28 * k}, near[] = {r, g, bl, 0.6 * k};
-    const CGPoint middle = CGPointMake(0, 7.5);  // of the round glass
-    radial(ctx, middle, 21, wide, clear);
-    radial(ctx, middle, 10, near, clear);
+    const CGPoint middle = CGPointMake(0, 11.5);  // of the round glass
+    radial(ctx, middle, 28, wide, clear);
+    radial(ctx, middle, 15, near, clear);
 
     CGContextSetRGBFillColor(ctx, 0.16, 0.19, 0.17, 1);
-    CGContextFillRect(ctx, CGRectMake(-1.6, 0, 3.2, 4));  // holder
+    CGContextFillRect(ctx, CGRectMake(-2.5, 0, 5, 6));  // holder
 
-    const CGRect glass = CGRectMake(middle.x - 4, middle.y - 4, 8, 8);
+    const CGRect glass = CGRectMake(middle.x - 6.5, middle.y - 6.5, 13, 13);
     CGContextAddEllipseInRect(ctx, glass);
     CGContextClip(ctx);
     const CGFloat shine = 0.55 + 0.45 * k;
     const CGFloat rim[] = {r * shine, g * shine, bl * shine, 1};
     const CGFloat white[] = {1.0, 0.98, 0.92, 1}, soft[] = {r, g, bl, 1};
-    radial(ctx, middle, 4.5, bright ? white : soft, rim);
+    radial(ctx, middle, 7, bright ? white : soft, rim);
     CGContextRestoreGState(ctx);
 }
 
