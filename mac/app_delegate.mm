@@ -118,7 +118,10 @@ constexpr NSTimeInterval kQuietAfterSpace = 1.0;  // no avalanche after a Space 
 
 - (void)buildStatusItem {
     _statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    _statusItem.button.title = @"❄";
+    // A system symbol: bigger than the "❄" letter, and it follows the menu bar's colour.
+    NSImage* icon = [NSImage imageWithSystemSymbolName:@"snowflake" accessibilityDescription:@"MacSnow"];
+    _statusItem.button.image = [icon imageWithSymbolConfiguration:
+        [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightMedium]];
     NSMenu* menu = [[NSMenu alloc] init];
     NSMenuItem* fresh = [menu addItemWithTitle:@"Fresh Snow" action:@selector(freshSnow:) keyEquivalent:@""];
     fresh.target = self;
